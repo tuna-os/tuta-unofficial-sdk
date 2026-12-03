@@ -79,10 +79,12 @@ ignore = [
     # CI, the released AAR and the README build all use stable. Keep it
     # that way while this entry stands: a nightly build for x86_64 would
     # pick that backend at run time on a CPU with AVX-512 IFMA. Even there,
-    # the advisory clears the x-only multiplication that X25519 uses, which
-    # is the one curve operation TutaCrypt reaches; this workspace does not
-    # call the SDK's Ed25519 functions. Re-check at every upstream/ bump,
-    # and by 2027-02-01 (#57).
+    # the advisory is about multiplying a point the attacker chose.
+    # TutaCrypt does that only in X25519's x-only form, which the advisory
+    # clears; its key pairs come from the fixed base point. The SDK's
+    # Ed25519 functions are exports for a caller: nothing in the SDK or in
+    # this workspace calls them. Re-check at every upstream/ bump, and by
+    # 2027-02-01 (#57).
     { id = "RUSTSEC-2026-0620", reason = "fixed in curve25519-dalek 5.1.0; the locked 4.1.3 follows the pinned Tuta SDK; the faulty AVX-512 backend needs a nightly compiler and every build here uses stable; re-check at each upstream/ bump and by 2027-02-01 (#57)" },
 ]
 
