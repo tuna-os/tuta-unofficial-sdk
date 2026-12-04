@@ -69,6 +69,23 @@ ignore = [
     # AES-256 key with a MAC. Re-check at every upstream/ bump, and by
     # 2027-02-01 (#52).
     { id = "RUSTSEC-2026-0585", reason = "no fixed release, crate unmaintained; follows the pinned Tuta SDK; the missing key checks expose no secret in TutaCrypt's hybrid key derivation; re-check at each upstream/ bump and by 2027-02-01 (#52)" },
+    # RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend gets some scalar
+    # multiplications wrong): fixed in 5.1.0. The locked 4.1.3 comes in
+    # through the pinned Tuta SDK alone: tuta-sdk asks for it, and so do the
+    # SDK's x25519-dalek 2 and ed25519-dalek 2. It moves when upstream/
+    # takes an SDK on the dalek 3 line. The faulty backend is in no build of
+    # this workspace. Version 4.1.3 compiles it only under a nightly
+    # compiler (its build.rs sets cfg(nightly) from the rustc channel), and
+    # CI, the released AAR and the README build all use stable. Keep it
+    # that way while this entry stands: a nightly build for x86_64 would
+    # pick that backend at run time on a CPU with AVX-512 IFMA. Even there,
+    # the advisory is about multiplying a point the attacker chose.
+    # TutaCrypt does that only in X25519's x-only form, which the advisory
+    # clears; its key pairs come from the fixed base point. The SDK's
+    # Ed25519 functions are exports for a caller: nothing in the SDK or in
+    # this workspace calls them. Re-check at every upstream/ bump, and by
+    # 2027-02-01 (#57).
+    { id = "RUSTSEC-2026-0620", reason = "fixed in curve25519-dalek 5.1.0; the locked 4.1.3 follows the pinned Tuta SDK; the faulty AVX-512 backend needs a nightly compiler and every build here uses stable; re-check at each upstream/ bump and by 2027-02-01 (#57)" },
 ]
 
 [bans]
