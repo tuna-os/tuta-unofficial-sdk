@@ -74,7 +74,8 @@ fn mime_tools_test_messages() {
             result: expected_result,
             exception: _,
         } = FileContent::read_from_file(expected_json_file_name.as_str()).unwrap();
-        let mut parsed_message = ImportableMail::from_parsed_message(&parsed_message);
+        let mut parsed_message =
+            ImportableMail::from_parsed_message(&parsed_message, usize::MAX).unwrap();
 
         if expected_result.is_none() {
             eprintln!("above file has `error` field set in in -expected.json ......");
