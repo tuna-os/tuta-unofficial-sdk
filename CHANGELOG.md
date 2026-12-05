@@ -4,6 +4,15 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) (0.x: the API may still change).
 
+## [Unreleased]
+
+### Added
+
+- `messages`: up to 50 mails on one sign-in, each as `message` returns it,
+  or `{id, error}` for one that failed. Opening a conversation used to cost
+  one `message` request, and so one 2-3 s session resume, per mail in it
+  (tuna-os/gtk-office-suite#2535).
+
 ## [0.3.1] - 2026-12-05
 
 ### Fixed
