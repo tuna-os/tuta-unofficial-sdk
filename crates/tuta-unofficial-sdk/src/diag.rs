@@ -148,4 +148,27 @@ mod tests {
         assert_eq!(redact(text), text);
         assert_eq!(redact("Aes256 v2 115"), "Aes256 v2 115");
     }
+
+    /// The thresholds are the whole policy of `redact`, so each is pinned on
+    /// both sides: a change that widens or narrows one must fail here.
+    #[test]
+    fn redaction_thresholds_hold_at_their_edges() {
+        // A word is a token from eight characters on, and only with a digit.
+        assert_eq!(redact("abcdefg1"), "<redacted>");
+        assert_eq!(redact("abcdef1"), "abcdef1");
+        assert_eq!(redact("abcdefgh"), "abcdefgh");
+        // A bracketed list is key bytes from four numbers on, and only when
+        // it holds numbers alone.
+        assert_eq!(redact("[1, 2, 3, 4]"), "[<bytes>]");
+        assert_eq!(redact("[1, 2, 3]"), "[1, 2, 3]");
+        assert_eq!(redact("[1, 2, 3, x]"), "[1, 2, 3, x]");
+        assert_eq!(redact("[1, 2, 3, 4"), "[1, 2, 3, 4");
+        // Every list in a line is replaced, and the text between stays.
+        assert_eq!(
+            redact("[1,2,3,4] then [5,6,7,8]"),
+            "[<bytes>] then [<bytes>]"
+        );
+        // An address is replaced whatever surrounds it.
+        assert_eq!(redact("to <a@b.c>, done"), "to <<address>>, done");
+    }
 }
