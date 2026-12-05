@@ -4,6 +4,35 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) (0.x: the API may still change).
 
+## [0.3.1] - 2026-12-05
+
+### Fixed
+
+- `import`: a body that would pass the 25 MiB data cap is now refused with
+  `import_too_large` while it is converted, not after. The change of a
+  plain-text body to HTML writes up to 25 bytes for one byte, so a 25 MiB
+  mail of quote marks used more than 1 GB of memory before the size check
+  ran. (#65)
+- `search`: an HTML body is now changed to text in time linear in its size.
+  The scan for `style` and `script` blocks copied the rest of the body for
+  each opening tag, so one crafted mail could stall a search. (#67)
+
+### Added
+
+- Sender checks on every mail header: `auth_status` (the server's SPF, DKIM
+  and DMARC result), `encryption_auth_status` (who encrypted an end-to-end
+  mail) and `envelope_sender` (SMTP's envelope sender when it differs from
+  `sender`). `sync`, `search` and `message` return them, so a caller can
+  warn about a sender Tuta could not confirm. Before, a mail that failed
+  its checks read like any other (README, "Sender checks"; `MailHeader`;
+  Kotlin `MailHeader.authStatus`, `encryptionAuthStatus`,
+  `envelopeSender`). (#62)
+
+### Changed
+
+- The workspace `rust-version` is 1.88. The locked dependencies already
+  needed it. (#39)
+
 ## [0.3.0] - 2026-11-07
 
 ### Added

@@ -101,9 +101,9 @@ impl std::fmt::Debug for ImportMessage {
 impl ImportMessage {
     /// Convert a whole RFC 5322 message. It is filed read unless `unread`
     /// (upstream imports every mail read; a caller moving an unread mail in
-    /// from elsewhere can keep it unread). Over [`MAX_IMPORT_BYTES`] or 256
-    /// MIME parts is [`Error::ImportTooLarge`]; no header at all is
-    /// [`Error::ImportInvalid`].
+    /// from elsewhere can keep it unread). Over [`MAX_IMPORT_BYTES`], over 256
+    /// MIME parts, or a body that is over 8 MiB as HTML is
+    /// [`Error::ImportTooLarge`]; no header at all is [`Error::ImportInvalid`].
     pub fn parse(bytes: &[u8], unread: bool) -> Result<Self> {
         if bytes.len() > MAX_IMPORT_BYTES {
             return Err(Error::ImportTooLarge);
@@ -126,7 +126,10 @@ fn convert(bytes: &[u8]) -> Result<ImportableMail> {
     if message.parts.len() > MAX_IMPORT_PARTS {
         return Err(Error::ImportTooLarge);
     }
-    Ok(ImportableMail::from_parsed_message(&message))
+    // A body past the data cap is one `import` refuses anyway: the estimate
+    // it checks counts every byte of the body, and more.
+    ImportableMail::from_parsed_message(&message, MAX_IMPORT_DATA_BYTES)
+        .ok_or(Error::ImportTooLarge)
 }
 
 /// Whether mail can be imported into a mail set of this type: the folders
@@ -544,6 +547,69 @@ mod tests {
         }
         many.push_str("--b--\r\n");
         assert_eq!(convert(many.as_bytes()).err(), Some(Error::ImportTooLarge));
+    }
+
+    /// The body of `raw` as HTML when it is at most `limit` bytes.
+    fn body_within(raw: &str, limit: usize) -> Option<String> {
+        let message = MessageParser::default().parse(raw).unwrap();
+        ImportableMail::from_parsed_message(&message, limit).map(|mail| mail.html_body_text)
+    }
+
+    #[test]
+    fn a_body_that_grows_past_the_data_cap_is_refused() {
+        // One MiB of quote marks is 25 MiB of blockquote tags.
+        let quotes = (">".repeat(1000) + "\n\n").repeat(1024);
+        let raw = format!("Subject: x\r\nContent-Type: text/plain\r\n\r\n{quotes}");
+        assert!(raw.len() < MAX_IMPORT_BYTES / 16);
+        assert_eq!(
+            ImportMessage::parse(raw.as_bytes(), false).err(),
+            Some(Error::ImportTooLarge)
+        );
+    }
+
+    #[test]
+    fn the_body_limit_is_exact() {
+        let text = "Subject: x\r\nContent-Type: text/plain\r\n\r\n\
+            a & b <c>\r\n> one\r\n>> two & more\r\n> back\r\nplain\r\n>>>\r\n>>> deep";
+        let mixed = "Subject: x\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n\
+            --b\r\nContent-Type: text/plain\r\n\r\n> quoted\r\n\
+            --b\r\nContent-Type: text/html\r\n\r\n<p>html &amp; more</p>\r\n\
+            --b\r\nContent-Type: text/plain\r\n\r\nlast & least\r\n--b--\r\n";
+        let html = "Subject: x\r\nContent-Type: text/html\r\n\r\n\
+            <p>one &amp; two</p><blockquote>three</blockquote>";
+        for raw in [text, mixed, html] {
+            let whole = body_within(raw, usize::MAX).unwrap();
+            assert!(whole.len() > 40, "{whole}");
+            // Any limit the body fits in gives the same body; any other, none.
+            for limit in 0..whole.len() + 2 {
+                assert_eq!(
+                    body_within(raw, limit),
+                    (limit >= whole.len()).then(|| whole.clone()),
+                    "{limit}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_is_given_up_before_its_html_is_made() {
+        // Tags for a line of quote marks, tags that close them, and a line
+        // of text: each alone is past the limit, and none is written.
+        let marks = ">".repeat(1000);
+        let cases = [
+            (marks.clone(), 11_999),
+            (format!("{marks}\n"), 24_999),
+            (format!("> a\n{}", "b".repeat(1000)), 1025),
+        ];
+        for (text, limit) in cases {
+            let mut html = String::new();
+            assert!(!mime::push_plain_text_as_html(&mut html, &text, limit));
+            assert!(html.len() <= limit, "{} of {limit}", html.len());
+            // One byte more room is enough for the part that did not fit.
+            let mut html = String::new();
+            mime::push_plain_text_as_html(&mut html, &text, limit + 1);
+            assert!(html.len() > limit / 2, "{} of {limit}", html.len());
+        }
     }
 
     #[test]

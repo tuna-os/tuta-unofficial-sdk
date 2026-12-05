@@ -107,6 +107,24 @@ impl Address {
 /// when it could not be read): mail between Tuta accounts has no header block
 /// that would carry one. `reply_type` is Tuta's own replied/forwarded mark
 /// (0 none, 1 replied, 2 forwarded, 3 both).
+///
+/// Three fields say how far `sender` can be believed. Show them: a mail
+/// that failed its checks otherwise reads like any other.
+///
+/// - `auth_status` is the server's check of mail from outside Tuta (SPF,
+///   DKIM, DMARC), Tuta's `MailAuthenticationStatus`: 0 authenticated, 1
+///   hard fail, 2 soft fail, 3 invalid From, 4 missing From. Anything but 0
+///   is a sender the server could not confirm. A listing has it only for
+///   mail that keeps it on the mail itself (None otherwise);
+///   [`Session::message`] always has it.
+/// - `encryption_auth_status` is the SDK's check of who encrypted an
+///   end-to-end mail, Tuta's `EncryptionAuthStatus`: 0 RSA (no
+///   authentication), 1 TutaCrypt with the sender's key confirmed, 2
+///   TutaCrypt with a key that is not the sender's, 3 password-protected (no
+///   authentication), 4 the account's own sent mail, 5 RSA although the
+///   account has TutaCrypt keys. None when Tuta recorded none.
+/// - `envelope_sender` is the address that really handed the mail over
+///   (SMTP's envelope sender) when it differs from `sender`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MailHeader {
     pub id: Id,
@@ -120,6 +138,9 @@ pub struct MailHeader {
     pub message_id: Option<String>,
     pub has_attachments: bool,
     pub reply_type: i64,
+    pub auth_status: Option<i64>,
+    pub encryption_auth_status: Option<i64>,
+    pub envelope_sender: Option<String>,
 }
 
 impl MailHeader {
@@ -140,7 +161,18 @@ impl MailHeader {
             message_id: message_id.map(str::to_string),
             has_attachments: !mail.attachments.is_empty(),
             reply_type: mail.replyType,
+            auth_status: mail.authStatus,
+            encryption_auth_status: mail.encryptionAuthStatus,
+            envelope_sender: mail.differentEnvelopeSender.clone(),
         })
+    }
+
+    /// The header of a mail read with its details, which keep the server's
+    /// sender check for every mail that does not carry its own.
+    fn read(mail: &Mail, message_id: Option<&str>, details_auth_status: i64) -> Result<Self> {
+        let mut header = Self::of(mail, message_id)?;
+        header.auth_status = header.auth_status.or(Some(details_auth_status));
+        Ok(header)
     }
 }
 
@@ -440,7 +472,7 @@ impl Session {
         if attachments.iter().any(|(file, _)| !file._errors.is_empty()) {
             return Err(Error::AttachmentFailed);
         }
-        let header = MailHeader::of(&mail, message_id)?;
+        let header = MailHeader::read(&mail, message_id, details.authStatus)?;
         Ok(Message {
             header,
             html: details
@@ -512,6 +544,7 @@ impl Session {
 mod tests {
     use super::*;
     use serde_json::{json, Value};
+    use tutasdk::{date::DateTime, GeneratedId, IdTupleGenerated};
 
     fn ids(values: &[&str]) -> Vec<Id> {
         values.iter().map(|v| Id::parse(v).unwrap()).collect()
@@ -579,7 +612,104 @@ mod tests {
             message_id: None,
             has_attachments: false,
             reply_type: 0,
+            auth_status: Some(1),
+            encryption_auth_status: Some(2),
+            envelope_sender: Some("bounce@mailer.example".into()),
         }
+    }
+
+    /// A mail as the server hands it over, nothing set beyond what every
+    /// mail has.
+    fn mail() -> Mail {
+        Mail {
+            _id: Some(IdTupleGenerated::new(
+                GeneratedId("l".into()),
+                GeneratedId("m".into()),
+            )),
+            _permissions: GeneratedId("p".into()),
+            _format: 0,
+            _ownerEncSessionKey: None,
+            subject: "s".into(),
+            receivedDate: DateTime::from_millis(7),
+            state: 2,
+            unread: false,
+            confidential: true,
+            replyType: 0,
+            _ownerGroup: None,
+            differentEnvelopeSender: None,
+            listUnsubscribe: false,
+            movedTime: None,
+            phishingStatus: 0,
+            authStatus: None,
+            method: 0,
+            recipientCount: 1,
+            encryptionAuthStatus: None,
+            _ownerKeyVersion: None,
+            processingState: 0,
+            processNeeded: false,
+            sendAt: None,
+            serverClassificationData: None,
+            _kdfNonce: None,
+            sender: MailAddress {
+                _id: None,
+                name: "A".into(),
+                address: "a@tuta.com".into(),
+                contact: None,
+                _errors: Default::default(),
+            },
+            attachments: Vec::new(),
+            conversationEntry: IdTupleGenerated::new(
+                GeneratedId("c".into()),
+                GeneratedId("e".into()),
+            ),
+            firstRecipient: None,
+            mailDetails: None,
+            mailDetailsDraft: None,
+            bucketKey: None,
+            sets: Vec::new(),
+            clientSpamClassifierResult: None,
+            _errors: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_header_carries_what_tuta_found_out_about_the_sender() {
+        let plain = MailHeader::of(&mail(), None).unwrap();
+        assert_eq!(
+            (
+                plain.auth_status,
+                plain.encryption_auth_status,
+                plain.envelope_sender
+            ),
+            (None, None, None)
+        );
+        // A hard fail from outside, a TutaCrypt key that is not the
+        // sender's, and another envelope sender: each reaches the caller.
+        let mut suspect = mail();
+        suspect.authStatus = Some(1);
+        suspect.encryptionAuthStatus = Some(2);
+        suspect.differentEnvelopeSender = Some("bounce@mailer.example".into());
+        let header = MailHeader::of(&suspect, None).unwrap();
+        assert_eq!(header.auth_status, Some(1));
+        assert_eq!(header.encryption_auth_status, Some(2));
+        assert_eq!(
+            header.envelope_sender.as_deref(),
+            Some("bounce@mailer.example")
+        );
+    }
+
+    #[test]
+    fn a_read_mail_takes_the_sender_check_from_its_details() {
+        // Mail keeps the check in its details; a mail that still carries
+        // its own keeps that one.
+        let read = MailHeader::read(&mail(), None, 1).unwrap();
+        assert_eq!(read.auth_status, Some(1));
+        let mut own = mail();
+        own.authStatus = Some(2);
+        assert_eq!(
+            MailHeader::read(&own, None, 0).unwrap().auth_status,
+            Some(2)
+        );
     }
 
     #[test]
@@ -594,7 +724,8 @@ mod tests {
                 "sender": {"name": "A", "address": "a@tuta.com"}, "recipient": null,
                 "is_unread": true, "confidential": false, "conversation": "c",
                 "message_id": null, "has_attachments": false, "reply_type": 0,
-                "labels": ["x/y"]})
+                "auth_status": 1, "encryption_auth_status": 2,
+                "envelope_sender": "bounce@mailer.example", "labels": ["x/y"]})
         );
         let folder = Folder {
             id: Id::parse("f/1").unwrap(),
