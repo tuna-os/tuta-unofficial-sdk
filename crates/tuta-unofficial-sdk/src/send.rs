@@ -755,6 +755,12 @@ async fn send(
             return Err(Error::SendFailed);
         }
     };
+    // Only keys this send made for its own attachments may go on.
+    if !only_staged_keys(&files, &staged) {
+        diag::note("attachment keys are not this send's");
+        cleanup_draft(sdk.clone(), &draft).await;
+        return Err(Error::SendFailed);
+    }
     let (keys, delivered) = match confidential {
         Some((bucket_key, internal_keys, secure_external, external)) => {
             let delivered = Delivered {
@@ -886,10 +892,78 @@ async fn file_session_keys(
         .ok_or(())
 }
 
+/// Whether `files` carry exactly the session keys this send made for its
+/// own attachments, each once.
+fn only_staged_keys(
+    files: &[(IdTupleGenerated, GenericAesKey)],
+    staged: &[StagedAttachment],
+) -> bool {
+    if files.len() != staged.len() {
+        return false;
+    }
+    let mut unused: Vec<&GenericAesKey> = staged.iter().map(|s| &s.session_key).collect();
+    files
+        .iter()
+        .all(|(_, key)| match unused.iter().position(|own| *own == key) {
+            Some(at) => {
+                unused.swap_remove(at);
+                true
+            }
+            None => false,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_send_passes_on_only_the_attachment_keys_it_made() {
+        let randomizer = RandomizerFacade::from_core(rand_core::OsRng);
+        let key = || GenericAesKey::Aes256(Aes256Key::generate(&randomizer));
+        let file =
+            |name: &str| IdTupleGenerated::new(GeneratedId("l".into()), GeneratedId(name.into()));
+        let attachment = OutgoingAttachment {
+            name: "a.txt".into(),
+            mime_type: "text/plain".into(),
+            cid: None,
+            data: Vec::new(),
+        };
+        let staged: Vec<StagedAttachment> = (0..2)
+            .map(|_| StagedAttachment {
+                attachment: &attachment,
+                session_key: key(),
+            })
+            .collect();
+        let own = |at: usize| staged[at].session_key.clone();
+        // The send's own files, in whichever order the server lists them.
+        assert!(only_staged_keys(
+            &[(file("a"), own(0)), (file("b"), own(1))],
+            &staged
+        ));
+        assert!(only_staged_keys(
+            &[(file("b"), own(1)), (file("a"), own(0))],
+            &staged
+        ));
+        assert!(only_staged_keys(&[], &[]));
+        // A file the send never attached, whatever its key.
+        assert!(!only_staged_keys(&[(file("x"), key())], &[]));
+        assert!(!only_staged_keys(
+            &[(file("a"), own(0)), (file("b"), own(1)), (file("x"), key())],
+            &staged
+        ));
+        // One of its files with another key, a file left out, a key twice.
+        assert!(!only_staged_keys(
+            &[(file("a"), own(0)), (file("b"), key())],
+            &staged
+        ));
+        assert!(!only_staged_keys(&[(file("a"), own(0))], &staged));
+        assert!(!only_staged_keys(
+            &[(file("a"), own(0)), (file("b"), own(0))],
+            &staged
+        ));
+    }
 
     #[test]
     fn address_validation_rejects_only_the_shapeless() {
