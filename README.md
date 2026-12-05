@@ -221,7 +221,7 @@ it is not on crates.io. Three ways in:
 
   ```toml
   [dependencies]
-  tuta-unofficial-sdk = { git = "https://github.com/tuna-os/tuta-unofficial-sdk", tag = "v0.3.0-vendored" }
+  tuta-unofficial-sdk = { git = "https://github.com/tuna-os/tuta-unofficial-sdk", tag = "v0.3.1-vendored" }
   ```
 
   `scripts/vendor.sh` makes such a tag from a release tag. The plain tags
@@ -741,7 +741,7 @@ ways:
   }
   // the module's build.gradle.kts
   dependencies {
-      implementation("org.tunaos.tuta:tuta-sdk-android:0.3.0")
+      implementation("org.tunaos.tuta:tuta-sdk-android:0.3.1")
   }
   ```
 
