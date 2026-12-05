@@ -274,6 +274,7 @@ Every request carries `version: 1` and an `op`:
 | `cancel_sign_in` | `pending_session` | Empty object; closes the pending session on the server (see [Two-factor sign-in](#two-factor-sign-in)) |
 | `sync` | `session`, optional `folder`, `limit`, `offset` | Folder tree, labels, headers (each with its label ids, `message_id` and the [sender checks](#sender-checks)), and the selected folder's full id snapshot when `offset` is zero |
 | `message` | `session`, compound `id` | Decrypted body, original headers, recipients and attachments; its header carries `message_id` and the [sender checks](#sender-checks) too |
+| `messages` | `session`, `ids` (1 to 50 compound ids) | `messages`: for each id in order, what `message` returns, or `{id, error: {code}}` for one that failed; one sign-in for the whole batch |
 | `get_mime` | `session`, compound `id` | `mime_base64`: the mail rebuilt as RFC 5322 MIME, standard base64 (see [Raw MIME](#raw-mime)) |
 | `search` | `session`, optional `folder`, optional `keyword`, `subject`, `sender`, `recipient`, `after_ms`, `before_ms`, `is_unread` (at least one), `limit` (1 to 100), optional `cursor` | `messages` (`sync` header rows plus their `folder`), `next_cursor` (null when complete) and `scanned` (see [Search](#search)) |
 | `mark_read` | `session`, `ids`, `is_read` | Per-id outcomes |

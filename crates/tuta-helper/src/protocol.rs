@@ -45,6 +45,13 @@ pub(crate) enum Operation {
         session: SavedSession,
         id: String,
     },
+    /// Up to `MAIL_BATCH_LIMIT` mails on one sign-in: opening a
+    /// conversation used to cost one `message` request, and so one session
+    /// resume of 2-3 s, per mail in it.
+    Messages {
+        session: SavedSession,
+        ids: Vec<String>,
+    },
     /// A mail rebuilt as RFC 5322 MIME.
     GetMime {
         session: SavedSession,
@@ -368,6 +375,20 @@ fn batch(values: &[String]) -> Result<Vec<Id>> {
     ids(values)
 }
 
+/// Each of `ids` as `message` would answer it, in order, or `{id, error}`
+/// for one that failed: a mail deleted since the list was read must not
+/// cost the rest of its conversation.
+async fn messages(session: &Session, ids: &[String], wanted: &[Id]) -> Vec<Value> {
+    let mut out = Vec::with_capacity(wanted.len());
+    for (raw, id) in ids.iter().zip(wanted) {
+        out.push(match session.message(id).await {
+            Ok(message) => value(message),
+            Err(code) => json!({"id": raw, "error": {"code": code}}),
+        });
+    }
+    out
+}
+
 fn value(result: impl serde::Serialize) -> Value {
     serde_json::to_value(result).expect("protocol types serialize to JSON")
 }
@@ -517,6 +538,11 @@ async fn run(client: &Client, operation: Operation) -> Result<Value> {
             let session = resume(client, session).await?;
             let id = Id::parse(&id)?;
             Ok(value(session.message(&id).await?))
+        }
+        Operation::Messages { session, ids } => {
+            let wanted = batch(&ids)?;
+            let session = resume(client, session).await?;
+            Ok(json!({"messages": messages(&session, &ids, &wanted).await}))
         }
         Operation::GetMime { session, id } => {
             let id = Id::parse(&id)?;
@@ -847,6 +873,7 @@ mod tests {
             json!({"op": "sync", "limit": 10, "offset": 0}),
             json!({"op": "sync", "folder": "a/b", "limit": 10, "offset": 0}),
             json!({"op": "message", "id": "a/b"}),
+            json!({"op": "messages", "ids": ["a/b", "c/d"]}),
             json!({"op": "get_mime", "id": "a/b"}),
             json!({"op": "search", "keyword": "x", "limit": 10}),
             json!({"op": "search", "folder": "a/b", "keyword": "k", "subject": "s",
@@ -1058,6 +1085,14 @@ mod tests {
             (
                 format!(r#"{{"version":1,"op":"move",{session},"ids":[],"destination":"a/b"}}"#),
                 Error::InvalidBatch,
+            ),
+            (
+                format!(r#"{{"version":1,"op":"messages",{session},"ids":[]}}"#),
+                Error::InvalidBatch,
+            ),
+            (
+                format!(r#"{{"version":1,"op":"messages",{session},"ids":["a/b","nope"]}}"#),
+                Error::InvalidId,
             ),
             (
                 format!(
