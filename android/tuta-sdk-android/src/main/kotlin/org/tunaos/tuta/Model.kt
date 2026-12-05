@@ -65,6 +65,16 @@ data class Address(val name: String, val address: String)
  * A mail's header as listed and as read. [messageId] is the mail's own
  * Message-ID, bare, or null for a draft; [replyType] is Tuta's replied or
  * forwarded mark (0 none, 1 replied, 2 forwarded, 3 both).
+ *
+ * [sender] is what the mail claims; three fields say how far Tuta could
+ * confirm it (README, "Sender checks"). [authStatus] is the server's check
+ * of mail from outside Tuta: 0 authenticated, 1 hard fail, 2 soft fail, 3
+ * invalid From, 4 missing From; null in a listing for mail that keeps it
+ * with its body. [encryptionAuthStatus] is the check of who encrypted an
+ * end-to-end mail: 0 RSA, 1 TutaCrypt confirmed, 2 TutaCrypt with a key that
+ * is not the sender's, 3 password-protected, 4 own sent mail, 5 RSA although
+ * TutaCrypt keys exist. [envelopeSender] is SMTP's envelope sender when it
+ * differs from [sender].
  */
 @Serializable
 data class MailHeader(
@@ -80,6 +90,9 @@ data class MailHeader(
     @SerialName("message_id") val messageId: String? = null,
     @SerialName("has_attachments") val hasAttachments: Boolean,
     @SerialName("reply_type") val replyType: Int = 0,
+    @SerialName("auth_status") val authStatus: Int? = null,
+    @SerialName("encryption_auth_status") val encryptionAuthStatus: Int? = null,
+    @SerialName("envelope_sender") val envelopeSender: String? = null,
 )
 
 /** A listed mail: its header and the ids of the labels it carries. */

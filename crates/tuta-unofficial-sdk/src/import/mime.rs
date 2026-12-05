@@ -176,12 +176,26 @@ enum ContentTransferEncoding {
 }
 
 impl ImportableMail {
-    fn handle_plain_text(email_body_as_html: &mut String, plain_text: &str) {
-        email_body_as_html.push_str(&plain_text_to_html(plain_text));
+    /// False when the body would pass `body_limit` bytes.
+    fn handle_plain_text(
+        email_body_as_html: &mut String,
+        plain_text: &str,
+        body_limit: usize,
+    ) -> bool {
+        push_plain_text_as_html(email_body_as_html, plain_text, body_limit)
     }
 
-    fn handle_html_text(email_body_as_html: &mut String, html_text: &str) {
+    /// False when the body would pass `body_limit` bytes.
+    fn handle_html_text(
+        email_body_as_html: &mut String,
+        html_text: &str,
+        body_limit: usize,
+    ) -> bool {
+        if email_body_as_html.len().saturating_add(html_text.len()) > body_limit {
+            return false;
+        }
         email_body_as_html.push_str(html_text);
+        true
     }
 
     /// Of a `multipart/alternative`, keep one alternative. Upstream means to
@@ -270,10 +284,12 @@ impl ImportableMail {
     }
 
     /// The body as one HTML string, and every part that is not body as an
-    /// attachment.
+    /// attachment. None when the body would pass `body_limit` bytes; it is
+    /// given up then, not built first.
     fn process_all_parts(
         parsed_message: &mail_parser::Message,
-    ) -> (String, Vec<ImportableMailAttachment>) {
+        body_limit: usize,
+    ) -> Option<(String, Vec<ImportableMailAttachment>)> {
         let mut email_body_as_html = String::new();
         let mut attachments = Vec::with_capacity(parsed_message.attachments.len());
         // The alternatives of a multipart/alternative not chosen.
@@ -291,12 +307,21 @@ impl ImportableMail {
                     if !Self::is_attachment(&email_body_as_html, part)
                         && Self::is_plain_text(part) =>
                 {
-                    Self::handle_plain_text(&mut email_body_as_html, text.as_ref());
+                    if !Self::handle_plain_text(&mut email_body_as_html, text.as_ref(), body_limit)
+                    {
+                        return None;
+                    }
                 }
                 // A part is only ever Html when marked text/html, so no
                 // second type check is needed.
                 PartType::Html(html_text) if !Self::is_attachment(&email_body_as_html, part) => {
-                    Self::handle_html_text(&mut email_body_as_html, html_text.as_ref());
+                    if !Self::handle_html_text(
+                        &mut email_body_as_html,
+                        html_text.as_ref(),
+                        body_limit,
+                    ) {
+                        return None;
+                    }
                 }
                 // Text kept as a file: from its raw bytes, since the decoded
                 // text may already have lost an unlabelled charset (upstream
@@ -333,7 +358,7 @@ impl ImportableMail {
                 }
             }
         }
-        (email_body_as_html, attachments)
+        Some((email_body_as_html, attachments))
     }
 
     fn is_plain_text(part: &MessagePart) -> bool {
@@ -509,7 +534,11 @@ impl ImportableMail {
         }
     }
 
-    pub(crate) fn from_parsed_message(parsed_message: &mail_parser::Message) -> Self {
+    /// None when the body, as HTML, would pass `body_limit` bytes.
+    pub(crate) fn from_parsed_message(
+        parsed_message: &mail_parser::Message,
+        body_limit: usize,
+    ) -> Option<Self> {
         let subject = parsed_message.subject().unwrap_or_default().to_string();
         let date = get_importable_date_time(parsed_message);
 
@@ -573,9 +602,10 @@ impl ImportableMail {
             _ => Vec::new(),
         };
 
-        let (html_body_text, attachments) = ImportableMail::process_all_parts(parsed_message);
+        let (html_body_text, attachments) =
+            ImportableMail::process_all_parts(parsed_message, body_limit)?;
 
-        Self {
+        Some(Self {
             headers_string,
             html_body_text,
             subject,
@@ -596,7 +626,7 @@ impl ImportableMail {
             unread: false,
             mail_state: Default::default(),
             is_phishing: false,
-        }
+        })
     }
 }
 
@@ -770,40 +800,64 @@ fn make_mail_address(name: Option<&str>, address: Option<&str>) -> String {
 
 // --------------------------------------- plain_text_to_html_converter.rs
 
+/// A whole text as HTML, as the tests ported with the converter call it.
+#[cfg(test)]
+pub(crate) fn plain_text_to_html(plain_text: &str) -> String {
+    let mut result = String::new();
+    assert!(push_plain_text_as_html(&mut result, plain_text, usize::MAX));
+    result
+}
+
 /// Plain text as HTML, ported from tutadb's `PlainTextToHtmlConverter`:
 /// line breaks become `<br>`, `>`-quoted blocks become nested
 /// `<blockquote>`s, and `&`, `<` and `>` are escaped.
-pub(crate) fn plain_text_to_html(plain_text: &str) -> String {
-    let mut result = String::new();
+///
+/// The HTML goes onto the end of `result`. False as soon as `result` would
+/// pass `limit` bytes; what it holds then is of no use. Upstream converts
+/// first and measures after, but the HTML can be 25 times the text (a line
+/// of `>` costs two tags for each), so a text is given up while it is
+/// converted.
+pub(crate) fn push_plain_text_as_html(result: &mut String, plain_text: &str, limit: usize) -> bool {
     let mut previous_quote_level: usize = 0;
     // Upstream splits on `\r?\n`.
     for (i, line) in plain_text.split('\n').enumerate() {
         let line = line.strip_suffix('\r').unwrap_or(line);
         let line_quote_level = get_line_quote_level(line);
+        // Past the '>'s and the one space after them; both are ASCII, so
+        // this is a char boundary.
+        let text = if line_quote_level > 0 {
+            line.get(line_quote_level + 1..).unwrap_or_default()
+        } else {
+            line
+        };
+        let closed = previous_quote_level.saturating_sub(line_quote_level);
+        let opened = line_quote_level.saturating_sub(previous_quote_level);
+        // The least this line adds: its tags, and its text before escaping.
+        let least = closed
+            .saturating_mul("</blockquote>".len())
+            .saturating_add(opened.saturating_mul("<blockquote>".len()))
+            .saturating_add(text.len());
+        if result.len().saturating_add(least) > limit {
+            return false;
+        }
         // An explicit break only when the quote level stays: a blockquote
         // edge already breaks the line.
         if i > 0 && previous_quote_level == line_quote_level {
             result.push_str("<br>");
         }
-        result.push_str(
-            &"</blockquote>".repeat(previous_quote_level.saturating_sub(line_quote_level)),
-        );
-        result.push_str(
-            &"<blockquote>".repeat(line_quote_level.saturating_sub(previous_quote_level)),
-        );
-        if line_quote_level > 0 {
-            // Past the '>'s and the one space after them; both are ASCII, so
-            // this is a char boundary.
-            if line.len() > line_quote_level {
-                result.push_str(&escape_plain_text_line(&line[line_quote_level + 1..]));
-            }
-        } else {
-            result.push_str(&escape_plain_text_line(line));
-        }
+        result.push_str(&"</blockquote>".repeat(closed));
+        result.push_str(&"<blockquote>".repeat(opened));
+        result.push_str(&escape_plain_text_line(text));
         previous_quote_level = line_quote_level;
     }
+    // Escaping may have taken the last line past the limit; this sees that
+    // too, as the check of the next line does for any other.
+    let closing = previous_quote_level.saturating_mul("</blockquote>".len());
+    if result.len().saturating_add(closing) > limit {
+        return false;
+    }
     result.push_str(&"</blockquote>".repeat(previous_quote_level));
-    result
+    true
 }
 
 fn escape_plain_text_line(line: &str) -> String {

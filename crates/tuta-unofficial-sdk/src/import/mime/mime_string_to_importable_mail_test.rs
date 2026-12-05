@@ -10,7 +10,8 @@ use mail_parser::{MessageParser, MimeHeaders};
 use tutasdk::date::DateTime;
 
 fn parse_mail(msg: &str) -> ImportableMail {
-    ImportableMail::from_parsed_message(&MessageParser::default().parse(msg).unwrap())
+    ImportableMail::from_parsed_message(&MessageParser::default().parse(msg).unwrap(), usize::MAX)
+        .unwrap()
 }
 
 // to be able to convert any (str/string, str/string).into() => MailContact
