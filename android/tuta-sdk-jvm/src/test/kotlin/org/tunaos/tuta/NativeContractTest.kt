@@ -251,6 +251,8 @@ class NativeContractTest {
         assertEquals("f/1", page.folders[1].parent)
         assertEquals(listOf("l/1"), page.messages.single().labels)
         assertTrue(page.messages.single().header.isUnread)
+        // A row from a library that does not report the sender checks yet.
+        assertNull(page.messages.single().header.authStatus)
         val outcome = TutaJson.decodeFromString(IdOutcome.serializer(), """{"id":"m/1","code":"not_attempted"}""")
         assertTrue(!outcome.isApplied && !outcome.isAttempted && outcome.error == null)
         val failed = TutaJson.decodeFromString(IdOutcome.serializer(), """{"id":"m/1","code":"transport_failed"}""")
@@ -260,13 +262,18 @@ class NativeContractTest {
             """
             {"messages":[{"id":"m/1","subject":"s","date_ms":5,"sender":{"name":"A","address":"a@x"},
                           "recipient":null,"is_unread":false,"confidential":true,"conversation":"c",
-                          "message_id":"x@y","has_attachments":true,"reply_type":1,"labels":[],
+                          "message_id":"x@y","has_attachments":true,"reply_type":1,
+                          "auth_status":1,"encryption_auth_status":2,
+                          "envelope_sender":"bounce@mailer.example","labels":[],
                           "folder":"f/1","new_field":2}],
              "next_cursor":"f/1/AAAA","scanned":3}
             """,
         )
         assertEquals("f/1", search.messages.single().folder)
         assertEquals("m/1", search.messages.single().mail.header.id)
+        assertEquals(1, search.messages.single().mail.header.authStatus)
+        assertEquals(2, search.messages.single().mail.header.encryptionAuthStatus)
+        assertEquals("bounce@mailer.example", search.messages.single().mail.header.envelopeSender)
         assertEquals("f/1/AAAA", search.nextCursor)
         assertEquals(3L, search.scanned)
         val done = TutaJson.decodeFromString(SearchPage.serializer(), """{"messages":[],"next_cursor":null,"scanned":0}""")

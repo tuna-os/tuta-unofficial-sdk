@@ -293,7 +293,15 @@ fn address_text(address: &MailAddress) -> String {
 
 /// The text of an HTML body, roughly: tags and the content of `style` and
 /// `script` dropped, the common entities decoded, whitespace collapsed.
+///
+/// The body comes from the sender of a mail, so the time must grow with its
+/// size and no faster: nothing here copies or reads again the rest of the
+/// body for each tag.
 fn html_text(html: &str) -> String {
+    const SKIPPED: [(&str, &str); 2] = [("style", "</style"), ("script", "</script")];
+    // Set when the rest of the body has no closing tag of that name. Then a
+    // later opening tag of that name has none, and the search is not repeated.
+    let mut unclosed = [false; SKIPPED.len()];
     let mut text = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(open) = rest.find('<') {
@@ -301,15 +309,17 @@ fn html_text(html: &str) -> String {
         text.push(' ');
         let tag = &rest[open..];
         let lower: String = tag.chars().take(8).collect::<String>().to_ascii_lowercase();
-        let skip_to = ["style", "script"]
+        let skip_to = SKIPPED
             .iter()
-            .find(|name| {
-                lower[1..].starts_with(**name)
+            .position(|(name, _)| {
+                lower[1..].starts_with(name)
                     && lower[1 + name.len()..].starts_with(|c: char| c == '>' || c.is_whitespace())
             })
-            .and_then(|name| {
-                let close = format!("</{name}");
-                tag.to_ascii_lowercase().find(&close)
+            .filter(|&skipped| !unclosed[skipped])
+            .and_then(|skipped| {
+                let close = find_ignore_ascii_case(tag, SKIPPED[skipped].1);
+                unclosed[skipped] = close.is_none();
+                close
             });
         let from = skip_to.unwrap_or(0);
         match tag[from..].find('>') {
@@ -329,6 +339,23 @@ fn html_text(html: &str) -> String {
         .replace("&#39;", "'")
         .replace("&amp;", "&");
     decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The byte offset of the first `needle` in `text`, with ASCII case ignored
+/// in `text`. `needle` is lower-case ASCII and starts with `<`.
+fn find_ignore_ascii_case(text: &str, needle: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let needle = needle.as_bytes();
+    let mut from = 0;
+    while let Some(found) = text[from..].find('<') {
+        let at = from + found;
+        let candidate = bytes.get(at..at + needle.len())?;
+        if candidate.eq_ignore_ascii_case(needle) {
+            return Some(at);
+        }
+        from = at + 1;
+    }
+    None
 }
 
 impl Session {
@@ -678,6 +705,39 @@ mod tests {
         assert_eq!(html_text(html), "Hello Ada & Bo bye");
         assert_eq!(html_text("a <unterminated"), "a");
         assert_eq!(html_text("plain"), "plain");
+    }
+
+    #[test]
+    fn html_text_finds_a_closing_tag_in_any_case_and_keeps_text_after_an_unclosed_tag() {
+        assert_eq!(html_text("a<STYLE>p {}</sTyLe >b"), "a b");
+        assert_eq!(html_text("a<script>b"), "a b");
+        assert_eq!(html_text("a<style>b<style>c</style>d"), "a d");
+        assert_eq!(html_text("a<script>b<style>c</style>d<script>e"), "a b d e");
+        assert_eq!(html_text("a<style>\u{e9}</styl"), "a \u{e9}");
+    }
+
+    /// A body comes from the sender of a mail. The time to convert it must
+    /// grow with its size and no faster. Each row is 2 MiB of one repeated
+    /// text. A conversion that copies or reads again the rest of the body
+    /// for each tag needs from 3 s to 50 s for a row in an optimized build
+    /// and minutes in a test build; this one needs a small part of a second.
+    #[test]
+    fn html_text_time_is_linear_in_the_body_size() {
+        const SIZE: usize = 2 * 1024 * 1024;
+        const BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
+        let rows = [
+            ("opening tags, no closing tag", "<style>"),
+            ("opening and closing tags", "<style></style>"),
+            ("two names, no closing tag", "<style><script>"),
+        ];
+        for (name, unit) in rows {
+            let body = unit.repeat(SIZE / unit.len());
+            let started = std::time::Instant::now();
+            let text = html_text(&body);
+            let used = started.elapsed();
+            assert_eq!(text, "", "{name}");
+            assert!(used < BUDGET, "{name}: {used:?} for {} bytes", body.len());
+        }
     }
 
     #[test]
