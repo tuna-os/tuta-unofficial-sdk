@@ -1,9 +1,13 @@
 name: advisories
 
-# cargo-deny's advisory check on a schedule. ci.yml runs it only on a push,
-# so an advisory published against a locked crate would otherwise wait for
-# the next commit. The released AAR is built from Cargo.lock, and an app
-# that consumes it has no lock file of its own to check.
+# Two checks on a schedule, because both guard what a release carries:
+#
+# - cargo-deny's advisory check. ci.yml runs it only on a push, so an
+#   advisory published against a locked crate would otherwise wait for the
+#   next commit. The released AAR is built from Cargo.lock, and an app that
+#   consumes it has no lock file of its own to check.
+# - the release check: a security fix that is merged and in no release
+#   protects nobody who pins a tag or downloads the AAR.
 
 on:
   schedule:
@@ -35,3 +39,36 @@ jobs:
         with:
           command: check advisories
           arguments: --all-features
+
+  unreleased-fixes:
+    name: security fixes waiting for a release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          # The check reads the history and the tags; it refuses a shallow
+          # clone.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the release check
+        # The script and its tests live in tuna-os/gtk-office-suite
+        # (tools/release). The commit is pinned; move it by hand when the
+        # script changes there.
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: tuna-os/gtk-office-suite
+          ref: b0bff11b87e0166f70fcdc1d56ae620f90258675
+          path: .release-check
+          sparse-checkout: tools/release
+          persist-credentials: false
+
+      - name: Fail when a merged security fix has waited over 7 days for a release
+        # A fix counts when its title starts with `fix(security)`, or
+        # starts with `fix` and names an advisory (RUSTSEC-, GHSA-, CVE-).
+        # A waiver (`chore(deny): waive RUSTSEC-...`) changes no shipped
+        # code and does not count.
+        run: |
+          python3 .release-check/tools/release/check_unreleased_security_fixes.py \
+            --subject '^fix(\(security\)|.*(RUSTSEC|GHSA|CVE)-)'
