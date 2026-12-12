@@ -826,6 +826,21 @@ request fails a check the Rust side runs before any I/O), error families,
 transport failures against a closed local port, watches that fail and that
 are cancelled, and lenient decoding.
 
+The emulator smoke tests (`android/smoke-test`) unpack the built Maven
+repository from `:tuta-sdk-android:dist` and install a minimal consumer app
+onto an `x86_64` API 34 Android emulator (CI runs this on changes to
+`android/`, `crates/tuta-ffi/`, or `.github/workflows/ci.yml`), without
+`INTERNET` permission or credentials. Together with the JVM tests, CI
+proves automatically that the release AAR and its POM dependencies resolve
+and package cleanly, JNA loads `libtuta_ffi.so` on Android, `TutaClient`
+constructs with Android's trust-store setup, the uniffi error-code and
+protocol-version surface matches the Kotlin layer, and async `rawRequest`
+plus offline request checks work on ART. What still needs a human run (#7)
+is the live Tuta sign-in (`TUTA_LIVE=1` with test-account credentials and
+TOTP) and running the AAR on a physical `arm64-v8a` phone (verifying
+`arm64-v8a` native loading, real TLS to Tuta, sign-in with TOTP, folder
+sync, reading a mail, `search`, `getMime`, and `cancelSignIn`).
+
 ### Library size
 
 `libtuta_ffi` links the whole Tuta SDK, and a cdylib exports every
