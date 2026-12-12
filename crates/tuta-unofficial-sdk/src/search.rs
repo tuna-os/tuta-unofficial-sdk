@@ -22,8 +22,8 @@ use crate::{
     error::api_code,
     ids::{id, Id},
     mail::{ListedMail, MailHeader},
-    mailbox_ops::{self, IMPORTED_FOLDER_TYPE},
-    thread, Error, Result, Session,
+    mail_set_kind::IMPORTED_FOLDER_TYPE,
+    mailbox_ops, thread, Error, Result, Session,
 };
 use serde::Serialize;
 use std::{

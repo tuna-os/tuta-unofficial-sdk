@@ -20,7 +20,8 @@ use crate::{
     diag,
     error::api_code,
     ids::Id,
-    mailbox_ops::{load_mailbox, IMPORTED_FOLDER_TYPE, LABEL_FOLDER_TYPE},
+    mail_set_kind::{IMPORTED_FOLDER_TYPE, LABEL_FOLDER_TYPE, SCHEDULED_FOLDER_TYPE},
+    mailbox_ops::load_mailbox,
     send::aggregate_id,
     Error, Result, Session,
 };
@@ -66,9 +67,6 @@ const MAX_IMPORT_PARTS: usize = 256;
 /// A mail whose data (headers and body, attachments being blobs) alone
 /// estimates past it is one upstream sets aside as too big.
 const MAX_IMPORT_DATA_BYTES: usize = 8 * 1024 * 1024;
-/// TS `MailSetKind.SCHEDULED`: the official client never offers it as an
-/// import target.
-const SCHEDULED_FOLDER_TYPE: i64 = 10;
 /// What upstream names the mail set an import files into; the server keeps
 /// one of type IMPORTED beside the target folder.
 const IMPORTED_MAIL_SET_NAME: &str = "@internal-mailset";

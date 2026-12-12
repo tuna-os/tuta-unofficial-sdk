@@ -3,8 +3,11 @@
 
 use crate::{
     ids::{id, Id},
-    mailbox_ops::{self, IMPORTED_FOLDER_TYPE},
-    thread, Error, Result, Session, MAIL_BATCH_LIMIT,
+    mail_set_kind::{
+        ARCHIVE_FOLDER_TYPE, DRAFT_FOLDER_TYPE, IMPORTED_FOLDER_TYPE, INBOX_FOLDER_TYPE,
+        SENT_FOLDER_TYPE, SPAM_FOLDER_TYPE, TRASH_FOLDER_TYPE,
+    },
+    mailbox_ops, thread, Error, Result, Session, MAIL_BATCH_LIMIT,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Serialize, Serializer};
@@ -19,8 +22,6 @@ use tutasdk::{
 pub const MAX_PAGE_LIMIT: usize = 1000;
 /// The furthest `sync` pages into a folder.
 pub const MAX_PAGE_OFFSET: usize = 1_000_000;
-/// TS `MailSetKind.INBOX`, what `sync` lists when no folder is named.
-const INBOX_FOLDER_TYPE: i64 = 1;
 
 /// What a system folder is for; custom folders are `Other`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -42,12 +43,12 @@ impl FolderRole {
     /// when the server gives it no name.
     pub(crate) fn of(kind: i64) -> (FolderRole, &'static str) {
         match kind {
-            1 => (FolderRole::Inbox, "Inbox"),
-            2 => (FolderRole::Sent, "Sent"),
-            3 => (FolderRole::Trash, "Trash"),
-            4 => (FolderRole::Archive, "Archive"),
-            5 => (FolderRole::Junk, "Spam"),
-            6 => (FolderRole::Drafts, "Drafts"),
+            INBOX_FOLDER_TYPE => (FolderRole::Inbox, "Inbox"),
+            SENT_FOLDER_TYPE => (FolderRole::Sent, "Sent"),
+            TRASH_FOLDER_TYPE => (FolderRole::Trash, "Trash"),
+            ARCHIVE_FOLDER_TYPE => (FolderRole::Archive, "Archive"),
+            SPAM_FOLDER_TYPE => (FolderRole::Junk, "Spam"),
+            DRAFT_FOLDER_TYPE => (FolderRole::Drafts, "Drafts"),
             _ => (FolderRole::Other, "Folder"),
         }
     }
