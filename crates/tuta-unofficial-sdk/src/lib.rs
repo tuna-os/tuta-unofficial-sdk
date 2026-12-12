@@ -67,6 +67,7 @@ mod error;
 mod ids;
 mod import;
 mod mail;
+mod mail_set_kind;
 mod mailbox_ops;
 mod mime;
 pub mod search;
