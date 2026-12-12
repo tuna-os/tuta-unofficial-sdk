@@ -6,16 +6,23 @@ name: renovate-lockfile
 # Renovate's own Cargo branches, bring Cargo.lock and cargo-sources.json in
 # step with the bumped Cargo.toml and push the result.
 #
-# Two jobs, so the write token never shares a runner with code from outside
-# this repository: `resolve` runs prepare.sh, cargo and the PyPI packages
-# cargo-sources.sh installs with a read-only token, and `push` only copies
-# the two files it produced onto the branch.
+# Three jobs, so the write token never shares a runner with code from outside
+# this repository and checks are still surfaced on the PR:
+# - `resolve` runs prepare.sh, cargo and the PyPI packages cargo-sources.sh
+#   installs with a read-only token.
+# - `push` copies only the two files it produced onto the branch and
+#   dispatches ci.yml and actions-security.yml (a GITHUB_TOKEN push cannot
+#   trigger pull_request runs directly).
+# - `report` mirrors those workflow_dispatch results onto the new head commit
+#   via GitHub's commit statuses API so the PR statusCheckRollup stays
+#   visible.
 
 on:
   pull_request:
     paths:
       - Cargo.toml
       - crates/*/Cargo.toml
+      - Cargo.lock
 
 permissions: {}
 
@@ -78,6 +85,9 @@ jobs:
     permissions:
       contents: write
       actions: write
+    outputs:
+      pushed: ${{ steps.commit.outputs.pushed }}
+      head_sha: ${{ steps.commit.outputs.head_sha }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -90,6 +100,7 @@ jobs:
           path: ${{ runner.temp }}/lockfiles
 
       - name: Push, then start the checks
+        id: commit
         env:
           BRANCH: ${{ github.event.pull_request.head.ref }}
           GH_TOKEN: ${{ github.token }}
@@ -104,6 +115,7 @@ jobs:
           done
           if git diff --quiet -- Cargo.lock cargo-sources.json; then
             echo "Cargo.lock and cargo-sources.json already match."
+            echo "pushed=false" >>"$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name 'github-actions[bot]'
@@ -111,7 +123,96 @@ jobs:
           git add Cargo.lock cargo-sources.json
           git commit -s -m 'chore(deps): update Cargo.lock and cargo-sources.json'
           git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${BRANCH}"
-          # A push made with GITHUB_TOKEN starts no pull_request run, but a
-          # workflow_dispatch does.
+          NEW_SHA=$(git rev-parse HEAD)
+          echo "head_sha=${NEW_SHA}" >>"$GITHUB_OUTPUT"
+          echo "pushed=true" >>"$GITHUB_OUTPUT"
+          # A push made with GITHUB_TOKEN starts no pull_request run, so
+          # dispatch the checks and let `report` mirror their results back
+          # as commit statuses on the new head SHA.
           gh workflow run ci.yml --ref "$BRANCH"
           gh workflow run actions-security.yml --ref "$BRANCH"
+
+  report:
+    needs: push
+    if: needs.push.outputs.pushed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    permissions:
+      actions: read
+      statuses: write
+    steps:
+      - name: Mirror workflow_dispatch check results onto the PR head commit
+        env:
+          HEAD_SHA: ${{ needs.push.outputs.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          post_status() {
+            local context="$1"
+            local state="$2"
+            local description="$3"
+            local target_url="${4:-}"
+            if [ -n "$target_url" ]; then
+              gh api "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" \
+                --method POST \
+                -f state="$state" \
+                -f context="$context" \
+                -f description="$description" \
+                -f target_url="$target_url" >/dev/null
+            else
+              gh api "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" \
+                --method POST \
+                -f state="$state" \
+                -f context="$context" \
+                -f description="$description" >/dev/null
+            fi
+          }
+
+          check_workflow() {
+            local name="$1"
+            local runs_json="$2"
+            local status conc url
+            status=$(printf '%s' "$runs_json" | jq -r --arg name "$name" '[.workflow_runs[] | select(.name == $name)] | .[0].status // ""')
+            if [ "$status" != "completed" ]; then
+              return 1
+            fi
+            conc=$(printf '%s' "$runs_json" | jq -r --arg name "$name" '[.workflow_runs[] | select(.name == $name)] | .[0].conclusion // "failure"')
+            url=$(printf '%s' "$runs_json" | jq -r --arg name "$name" '[.workflow_runs[] | select(.name == $name)] | .[0].html_url // ""')
+            if [ "$conc" = "success" ]; then
+              post_status "$name" "success" "${name} passed (${conc})" "$url"
+            else
+              post_status "$name" "failure" "${name} did not pass (${conc})" "$url"
+            fi
+            return 0
+          }
+
+          ci_done=false
+          sec_done=false
+          post_status "CI" "pending" "Waiting for workflow_dispatch CI run"
+          post_status "actions-security" "pending" "Waiting for workflow_dispatch actions-security run"
+
+          for _ in $(seq 1 240); do
+            runs_json=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${HEAD_SHA}&event=workflow_dispatch&per_page=20")
+
+            if [ "$ci_done" = false ] && check_workflow "CI" "$runs_json"; then
+              ci_done=true
+            fi
+            if [ "$sec_done" = false ] && check_workflow "actions-security" "$runs_json"; then
+              sec_done=true
+            fi
+
+            if [ "$ci_done" = true ] && [ "$sec_done" = true ]; then
+              exit 0
+            fi
+
+            sleep 15
+          done
+
+          if [ "$ci_done" = false ]; then
+            post_status "CI" "error" "Timed out waiting for workflow_dispatch CI run"
+          fi
+          if [ "$sec_done" = false ]; then
+            post_status "actions-security" "error" "Timed out waiting for workflow_dispatch actions-security run"
+          fi
+          exit 1
