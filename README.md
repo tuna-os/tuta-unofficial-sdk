@@ -111,6 +111,10 @@ never quietly drops encryption. Recipient keys are not verified (see
 [Delivery](#delivery)); each one's version and fingerprint is reported so a
 caller can pin them.
 
+Found a security problem? Report it privately; see
+[SECURITY.md](SECURITY.md) for the reporting route and what must never go in
+a public issue.
+
 ### Sources
 
 The `upstream` submodule is used for source only:
