@@ -231,8 +231,22 @@ jobs:
             sudo chmod 666 /dev/kvm
           fi
 
+          # Without --device, avdmanager interactively prompts for a device
+          # selection (numeric id) before the custom-hardware-profile prompt,
+          # so `echo "no"` answers the wrong question and no AVD is created
+          # ("Unknown AVD name [tuta-smoke]" from the emulator). Pin the
+          # device, answer only the hardware-profile prompt, and pin
+          # ANDROID_AVD_HOME so create and the emulator search the same path.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
-            --force --name tuta-smoke --package "$SYSTEM_IMAGE" --abi x86_64
+            --force --name tuta-smoke --package "$SYSTEM_IMAGE" --abi x86_64 --device "pixel_6"
+          if ! "$ANDROID_HOME/emulator/emulator" -list-avds | grep -qx "tuta-smoke"; then
+            echo "AVD tuta-smoke was not created:" >&2
+            "$ANDROID_HOME/emulator/emulator" -list-avds >&2 || true
+            ls -la "$ANDROID_AVD_HOME" >&2 || true
+            exit 1
+          fi
 
           "$ANDROID_HOME/platform-tools/adb" start-server
           "$ANDROID_HOME/emulator/emulator" \

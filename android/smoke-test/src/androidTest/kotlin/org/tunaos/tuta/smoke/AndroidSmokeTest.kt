@@ -69,12 +69,15 @@ class AndroidSmokeTest {
         }
     }
 
+    // The client calls are suspend functions, so the block must be a suspend
+    // lambda (run via runBlocking here, as in NativeContractTest's fails());
+    // a plain () -> Unit does not compile against them.
     private inline fun <reified T : TutaException> assertFails(
         expectedCode: TutaErrorCode,
-        block: () -> Unit,
+        noinline block: suspend () -> Unit,
     ) {
         try {
-            block()
+            runBlocking { block() }
             fail("expected ${T::class.java.simpleName}($expectedCode)")
         } catch (error: TutaException) {
             assertTrue(
