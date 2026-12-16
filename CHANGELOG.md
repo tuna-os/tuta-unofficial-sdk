@@ -4,6 +4,13 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) (0.x: the API may still change).
 
+## [Unreleased]
+
+### Security
+
+- Contact passwords are read from and written to only contacts owned by the
+  user's contact group (`07-own-contact-group.patch`).
+
 ## [0.3.2] - 2026-12-05
 
 ### Added

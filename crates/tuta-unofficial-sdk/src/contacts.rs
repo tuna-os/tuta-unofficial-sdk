@@ -143,14 +143,21 @@ fn transport_or(error: &ApiCallError, code: Error) -> Error {
     }
 }
 
+/// The user's contacts, keeping only those the contact group owns: a
+/// password is read from or written to no other.
 async fn load_contacts(sdk: &LoggedInSdk) -> Result<Vec<Contact>> {
-    sdk.contact_facade
+    let contacts = sdk
+        .contact_facade
         .load_all_user_contacts()
         .await
         .map_err(|error| {
             diag::failed("contact load", &error);
             transport_or(&error, Error::RequestFailed)
-        })
+        })?;
+    Ok(contacts
+        .into_iter()
+        .filter(|contact| sdk.contact_facade.is_own_contact(contact))
+        .collect())
 }
 
 /// TS `fullNameToFirstAndLastName`, or `mailAddressToFirstAndLastName` when

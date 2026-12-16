@@ -102,6 +102,11 @@ patches:
   (`LoginFacade.cancelCreateSession`): an unauthenticated
   `SecondFactorAuthService` DELETE naming the pending session, which the
   server then drops. It adds no cryptography.
+- `07-own-contact-group.patch` adds `ContactFacade::is_own_contact` and
+  makes `set_preshared_password` refuse a contact the user's contact group
+  does not own (exactly one membership names the owner group, and it is the
+  contact group). The crate reads and writes contact passwords only on such
+  contacts. It adds no cryptography.
 
 Secrets stay secrets: passwords, session tokens and wrapped keys are held in
 `secrecy`/`zeroize` types with no `Debug` form, never go in argv or the
