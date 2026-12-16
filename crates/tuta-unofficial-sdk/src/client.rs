@@ -11,7 +11,13 @@ use crate::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use secrecy::{ExposeSecret, SecretBox, SecretString};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::{collections::HashMap, fmt, sync::Arc, sync::Mutex, time::Duration};
+use std::{
+    collections::HashMap,
+    fmt,
+    sync::Arc,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use tutasdk::{
     bindings::{
         file_client::{FileClient, FileClientError},
@@ -45,6 +51,40 @@ pub struct Client {
     sdk: Sdk,
     base_url: String,
     client_name: String,
+    /// With [`Client::keep_sessions`]: the session last resumed, so the
+    /// next resume of the same saved session skips the sign-in.
+    kept: Option<Mutex<Option<KeptSession>>>,
+}
+
+/// A resumed session and the saved session it was resumed from, known by a
+/// digest so the token and key are not held twice.
+struct KeptSession {
+    key: Vec<u8>,
+    sdk: Arc<LoggedInSdk>,
+    since: Instant,
+}
+
+/// How long a kept session is reused before the next resume signs in
+/// afresh. A signed-in session caches the user's group keys and follows no
+/// event bus here, so a key rotated meanwhile would only be seen at the
+/// next sign-in; this bounds how long that can take.
+pub const KEPT_SESSION_LIFETIME: Duration = Duration::from_secs(10 * 60);
+
+/// What tells one saved session from another: all of it, digested.
+fn kept_key(saved: &SavedSession) -> Vec<u8> {
+    let mut material = Vec::new();
+    for part in [
+        saved.login.as_bytes(),
+        saved.user_id.as_bytes(),
+        saved.access_token.expose_secret().as_bytes(),
+        saved.encrypted_passphrase_key.expose_secret().as_slice(),
+    ] {
+        material.extend_from_slice(&(part.len() as u64).to_be_bytes());
+        material.extend_from_slice(part);
+    }
+    let key = sha256(&material);
+    material.fill(0);
+    key
 }
 
 impl fmt::Debug for Client {
@@ -97,7 +137,47 @@ impl Client {
             sdk: Sdk::new(base_url.to_string(), rest, Arc::new(MemoryFiles::default())),
             base_url: base_url.to_string(),
             client_name: DEFAULT_CLIENT_NAME.to_string(),
+            kept: None,
         })
+    }
+
+    /// Keep the session last resumed: a later [`Client::resume`] of the same
+    /// saved session reuses it instead of signing in again, which costs
+    /// several round trips and the type model's download. For a client that
+    /// serves one account for a while (the helper's `serve` mode). Only one
+    /// session is kept; resuming another replaces it.
+    pub fn keep_sessions(mut self) -> Self {
+        self.kept = Some(Mutex::new(None));
+        self
+    }
+
+    /// Drop the kept session, if any: after the server refused it, or once
+    /// it was revoked.
+    pub fn forget_sessions(&self) {
+        if let Some(kept) = &self.kept {
+            if let Ok(mut kept) = kept.lock() {
+                *kept = None;
+            }
+        }
+    }
+
+    fn kept_session(&self, key: &[u8]) -> Option<Arc<LoggedInSdk>> {
+        let kept = self.kept.as_ref()?.lock().ok()?;
+        kept.as_ref()
+            .filter(|kept| kept.key == key && kept.since.elapsed() < KEPT_SESSION_LIFETIME)
+            .map(|kept| kept.sdk.clone())
+    }
+
+    fn keep_session(&self, key: Vec<u8>, sdk: &Arc<LoggedInSdk>) {
+        if let Some(kept) = &self.kept {
+            if let Ok(mut kept) = kept.lock() {
+                *kept = Some(KeptSession {
+                    key,
+                    sdk: sdk.clone(),
+                    since: Instant::now(),
+                });
+            }
+        }
     }
 
     /// The name new sessions carry in the account's session list.
@@ -289,10 +369,21 @@ impl Client {
 
     /// Resume a saved session: [`Session::resume`].
     pub async fn resume(&self, saved: SavedSession) -> Result<Session> {
+        let key = self.kept.as_ref().map(|_| kept_key(&saved));
+        if let Some(sdk) = key.as_deref().and_then(|key| self.kept_session(key)) {
+            return Ok(Session {
+                sdk,
+                saved,
+                base_url: self.base_url.clone(),
+            });
+        }
         let logged_in = self.sdk.login(saved.credentials()).await.map_err(|error| {
             diag::failed("session resume", &error);
             resume_error(error)
         })?;
+        if let Some(key) = key {
+            self.keep_session(key, &logged_in);
+        }
         Ok(Session {
             sdk: logged_in,
             saved,
@@ -303,6 +394,7 @@ impl Client {
     /// Close a saved session on the server without keeping it open here.
     /// Idempotent: a session that is already dead needs no closing.
     pub async fn revoke(&self, saved: &SavedSession) -> Result<()> {
+        self.forget_sessions();
         let token = saved.access_token.expose_secret().to_string();
         let session_id = session_id_from_token(&token).ok_or(Error::SessionInvalid)?;
         let logged_in = match self.sdk.login(saved.credentials()).await {

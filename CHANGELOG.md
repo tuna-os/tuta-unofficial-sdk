@@ -6,6 +6,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `serve`: a helper run that answers one request per line until stdin
+  closes, reusing the session it last resumed for up to 10 minutes. A
+  caller that syncs folders and opens mail one request at a time paid a
+  2-7 s session resume, and the type model's download, on every one
+  (tuna-os/gtk-office-suite#2535). `Client::keep_sessions` and
+  `Client::forget_sessions` give a library client the same reuse.
+
 ### Security
 
 - Contact passwords are read from and written to only contacts owned by the

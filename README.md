@@ -249,7 +249,8 @@ the binary you need.
 `tuta-helper` is the library behind a JSON protocol on private stdio: a
 caller starts it once per operation, writes one request to its stdin, reads
 one reply from its stdout, and waits for it to exit; only `watch`, which
-holds Tuta's push channel open, streams one line per change instead. The
+holds Tuta's push channel open, streams one line per change instead, and
+`serve` (see [Serve](#serve)) answers many requests on one run. The
 helper does not listen on a socket, keep a local cache, or speak any mail
 protocol. Decrypted mail goes back as headers, a body and attachments.
 
@@ -546,6 +547,37 @@ operation timeout applies. Every line carries `version: 1`:
   an expired session ends the watch instead of retrying forever.
 
 Lines name folders only, never a mail's content.
+
+### Serve
+
+A one-shot run resumes the session for its single request. A resume is
+several round trips plus the download of Tuta's type model: 2-7 s
+depending on the distance to Tuta's servers, paid again by every folder
+sync and every message opened. A caller that makes many requests for one
+account starts the helper once in `serve` mode instead:
+
+1. Write `{"version":1,"op":"serve"}` and a newline, and keep stdin open.
+   The helper answers `{"version":1,"result":{"serving":true}}`.
+2. Write one request per line, each exactly what a one-shot run would read
+   (JSON never needs a raw newline), and read one reply line for each, in
+   order. Replies are the ones a one-shot run prints.
+3. Close stdin to stop; the helper exits 0.
+
+The run keeps the session it last resumed, so later requests on the same
+`session` skip the sign-in. It is kept for at most 10 minutes
+(`KEPT_SESSION_LIFETIME`), because a signed-in session caches the user's
+group keys and follows no event bus here, and it is dropped after any
+failed request, so a session the server refused is signed in afresh. Each
+request still has its own 90-second limit. A line over the request cap,
+or one cut off by EOF, is answered and ends the run. `watch` is not
+served: it keeps a run of its own.
+
+A helper older than `serve` reads such a run's stdin to EOF before it
+answers, so a caller should give the first reply a few seconds and fall
+back to one run per request when none comes.
+
+In the library, `Client::keep_sessions` gives any long-lived client the
+same reuse.
 
 ### Delivery
 

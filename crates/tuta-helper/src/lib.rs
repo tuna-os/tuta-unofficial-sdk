@@ -1,11 +1,13 @@
 //! The `tuta-helper` JSON protocol as a library: the request and reply
 //! objects the README documents, dispatched onto `tuta-unofficial-sdk`.
 //!
-//! The `tuta-helper` binary serves it over stdio, one request per process;
+//! The `tuta-helper` binary serves it over stdio, one request per process
+//! (or one per line in its `serve` mode, see [`serve`]);
 //! `tuta-ffi` serves the very same requests in process, so both front ends
 //! accept, check and answer exactly alike. Nothing here reads stdin, writes
 //! stdout or logs.
 mod protocol;
+pub mod serve;
 pub mod watch;
 
 use protocol::{Failure, Request};
