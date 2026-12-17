@@ -1,17 +1,9 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended",
-    "local>tuna-os/.github:throttle"
+    "local>tuna-os/.github"
   ],
   "packageRules": [
-    {
-      "description": "Wait 7 days before taking a new action release (supply-chain cooldown).",
-      "matchManagers": [
-        "github-actions"
-      ],
-      "minimumReleaseAge": "7 days"
-    },
     {
       "description": "Cargo.lock can only be regenerated after prepare.sh has written prepared/ from the upstream/ submodule, which Renovate does not run: list cargo updates on the Dependency Dashboard instead of opening PRs whose lock file is stale. Update locally with `sh prepare.sh && cargo update -p <crate> && scripts/cargo-sources.sh`.",
       "matchManagers": [
