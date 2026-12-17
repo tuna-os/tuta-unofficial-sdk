@@ -37,6 +37,12 @@ pub async fn respond(client: &Client, input: &[u8]) -> Value {
             Err(_) => Err(Error::InvalidRequest.into()),
         }
     };
+    // A failed request leaves a kept session (`Client::keep_sessions`) refused
+    // or in an unknown state, so drop it: the next request signs in again.
+    // Does nothing for a client that keeps none.
+    if result.is_err() {
+        client.forget_sessions();
+    }
     match result {
         Ok(result) => json!({"version": VERSION, "result": result}),
         Err(Failure {
@@ -58,6 +64,16 @@ mod tests {
 
     fn client() -> Client {
         Identity::HELPER.client().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_drops_the_kept_session() {
+        let client = client().keep_sessions();
+        client.plant_kept_session();
+        assert!(client.has_kept_session());
+        let reply = respond(&client, b"garbage").await;
+        assert!(reply.get("error").is_some());
+        assert!(!client.has_kept_session());
     }
 
     #[tokio::test]

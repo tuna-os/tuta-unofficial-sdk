@@ -60,7 +60,8 @@ pub struct Client {
 /// digest so the token and key are not held twice.
 struct KeptSession {
     key: Vec<u8>,
-    sdk: Arc<LoggedInSdk>,
+    /// `None` only for a placeholder planted by [`Client::plant_kept_session`].
+    sdk: Option<Arc<LoggedInSdk>>,
     since: Instant,
 }
 
@@ -165,7 +166,29 @@ impl Client {
         let kept = self.kept.as_ref()?.lock().ok()?;
         kept.as_ref()
             .filter(|kept| kept.key == key && kept.since.elapsed() < KEPT_SESSION_LIFETIME)
-            .map(|kept| kept.sdk.clone())
+            .and_then(|kept| kept.sdk.clone())
+    }
+
+    /// Whether a session is currently kept.
+    #[doc(hidden)]
+    pub fn has_kept_session(&self) -> bool {
+        self.kept
+            .as_ref()
+            .and_then(|kept| kept.lock().ok())
+            .is_some_and(|kept| kept.is_some())
+    }
+
+    /// Test seam: keep a placeholder session (never reused, since it holds
+    /// no sign-in) so a test can see it dropped without a live sign-in.
+    #[doc(hidden)]
+    pub fn plant_kept_session(&self) {
+        if let Some(Ok(mut kept)) = self.kept.as_ref().map(|kept| kept.lock()) {
+            *kept = Some(KeptSession {
+                key: Vec::new(),
+                sdk: None,
+                since: Instant::now(),
+            });
+        }
     }
 
     fn keep_session(&self, key: Vec<u8>, sdk: &Arc<LoggedInSdk>) {
@@ -173,7 +196,7 @@ impl Client {
             if let Ok(mut kept) = kept.lock() {
                 *kept = Some(KeptSession {
                     key,
-                    sdk: sdk.clone(),
+                    sdk: Some(sdk.clone()),
                     since: Instant::now(),
                 });
             }

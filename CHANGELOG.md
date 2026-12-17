@@ -6,6 +6,11 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A failed request now drops a kept session in `tuta_helper::respond`, not only in
+  `serve`, so any front end that keeps sessions gets the rule.
+
 ### Added
 
 - `serve`: a helper run that answers one request per line until stdin

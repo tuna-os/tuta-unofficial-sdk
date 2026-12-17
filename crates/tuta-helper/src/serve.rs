@@ -43,14 +43,10 @@ pub fn ready() -> Value {
     json!({"version": VERSION, "result": {"serving": true}})
 }
 
-/// The reply to one served request (its line, newline removed). A failure
-/// drops the kept session.
+/// The reply to one served request (its line, newline removed): [`respond`],
+/// which also drops the kept session when the request fails.
 pub async fn answer(client: &Client, request: &[u8]) -> Value {
-    let reply = respond(client, request).await;
-    if reply.get("error").is_some() {
-        client.forget_sessions();
-    }
-    reply
+    respond(client, request).await
 }
 
 #[cfg(test)]
