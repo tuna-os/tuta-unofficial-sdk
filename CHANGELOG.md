@@ -8,6 +8,10 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- Sending to recipients outside Tuta no longer fails with a 500 from
+  `SendDraftService`: the SDK patch `08-encrypt-default-values.patch` encrypts
+  values equal to their type's default (`false`, `0`, `""`) instead of
+  writing a bare `""` (tutabridge#147, #100).
 - A failed request now drops a kept session in `tuta_helper::respond`, not only in
   `serve`, so any front end that keeps sessions gets the rule.
 
