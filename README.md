@@ -539,6 +539,9 @@ operation timeout applies. Every line carries `version: 1`:
 - `{"event":"folders_changed"}` when a folder or label was created, renamed,
   moved or deleted. It comes before the `mail_changed` lines of the same
   batch.
+- `{"event":"unread_counts","unread":{"<id>":<n>,...}}` when the server
+  counted the unread mails of some folders or labels, each by the element
+  part of its id. The event bus is the only place Tuta tells them.
 - `{"event":"reconnect"}` after the bus dropped and came back. The server
   replays what was missed, but a caller should resync all the same.
 - `{"error":{"code":...}}` when the watch cannot go on (`session_revoked`,
