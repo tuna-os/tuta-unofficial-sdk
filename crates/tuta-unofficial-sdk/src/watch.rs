@@ -10,6 +10,8 @@
 //!   not be told, meaning "resync everything";
 //! - `FoldersChanged` when a folder or label was created, renamed, moved or
 //!   deleted, before the `MailChanged` events of the same batch;
+//! - `UnreadCounts { unread }` when the server counted folders' or labels'
+//!   unread mails: the event bus is the only place it tells them;
 //! - `Reconnect` after the bus dropped and came back. Missed batches are
 //!   replayed by the server, but a caller should resync anyway.
 //!
@@ -27,7 +29,7 @@ use crate::{
 use futures_core::Stream;
 use serde::Serialize;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
@@ -73,6 +75,32 @@ pub enum WatchEvent {
     /// Mail in `folder` arrived, left or changed; empty means "resync
     /// everything".
     MailChanged { folder: String },
+    /// The unread mails of some folders or labels, each by the element part
+    /// of its id.
+    UnreadCounts { unread: BTreeMap<String, i64> },
+}
+
+/// The attributes of `WebsocketCounterData` and its values read here.
+mod attr {
+    pub const COUNTER_VALUES: &str = "1495";
+    pub const COUNTER_ID: &str = "1490";
+    pub const COUNT: &str = "1491";
+}
+
+/// The counts in an unread-counter message, without any it cannot read.
+fn unread_counts(update: &serde_json::Value) -> BTreeMap<String, i64> {
+    update[attr::COUNTER_VALUES]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|counter| {
+            let count = &counter[attr::COUNT];
+            Some((
+                counter[attr::COUNTER_ID].as_str()?.to_string(),
+                count.as_i64().or_else(|| count.as_str()?.parse().ok())?,
+            ))
+        })
+        .collect()
 }
 
 fn type_id(type_ref: TypeRef) -> i64 {
@@ -381,6 +409,17 @@ async fn run(
                         ids.insert(batch.group_id.clone(), batch.batch_id.clone());
                     }
                 }
+                Some(EventBusMessage::CounterUpdate(update)) => {
+                    let unread = unread_counts(&update);
+                    if !unread.is_empty()
+                        && events
+                            .send(Ok(WatchEvent::UnreadCounts { unread }))
+                            .await
+                            .is_err()
+                    {
+                        break Ok(());
+                    }
+                }
                 Some(_) => {}
                 // The bus gave up; its result, read below, says why.
                 None => break Err(Error::WatchFailed),
@@ -431,6 +470,28 @@ mod tests {
         set.insert(Change::Mail("z/z".into()));
         set.insert(Change::Folders);
         assert_eq!(set.into_iter().next(), Some(Change::Folders));
+    }
+
+    #[test]
+    fn unread_counts_are_read_by_folder() {
+        let update = serde_json::json!({
+            "1493": "0", "1494": "group", "2559": "1", "2560": "hash",
+            "1495": [
+                {"1489": "x", "1490": "inbox", "1491": "3"},
+                {"1489": "y", "1490": "work", "1491": 0},
+                {"1489": "z", "1491": "7"},
+            ],
+        });
+        let unread = unread_counts(&update);
+        assert_eq!(
+            unread,
+            BTreeMap::from([("inbox".into(), 3), ("work".into(), 0)])
+        );
+        assert_eq!(
+            serde_json::to_value(WatchEvent::UnreadCounts { unread }).unwrap(),
+            serde_json::json!({"event": "unread_counts", "unread": {"inbox": 3, "work": 0}})
+        );
+        assert!(unread_counts(&serde_json::json!({})).is_empty());
     }
 
     #[test]

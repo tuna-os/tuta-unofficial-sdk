@@ -5,8 +5,8 @@
 //! the caller stops it. Each line carries `version`:
 //!
 //! - `{"event":"ready"}`, `{"event":"reconnect"}`,
-//!   `{"event":"folders_changed"}`, `{"event":"mail_changed","folder":...}`
-//!   as `WatchEvent` describes them;
+//!   `{"event":"folders_changed"}`, `{"event":"mail_changed","folder":...}`,
+//!   `{"event":"unread_counts","unread":{...}}` as `WatchEvent` describes them;
 //! - a final `{"error":{"code":...}}` when the watch cannot go on.
 //!
 //! No per-operation timeout applies. The `tuta-helper` binary stops a watch

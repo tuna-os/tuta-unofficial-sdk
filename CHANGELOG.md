@@ -13,6 +13,9 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- `WatchEvent::UnreadCounts` (`{"event":"unread_counts"}` in `watch`): the
+  unread mails of folders and labels, as Tuta's event bus counts them. The
+  bus is the only place the server tells them.
 - `serve`: a helper run that answers one request per line until stdin
   closes, reusing the session it last resumed for up to 10 minutes. A
   caller that syncs folders and opens mail one request at a time paid a
