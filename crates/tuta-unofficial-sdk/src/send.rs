@@ -433,26 +433,12 @@ async fn cleanup_draft(sdk: Arc<LoggedInSdk>, draft: &IdTupleGenerated) {
     }
 }
 
-/// A name for an encrypted name field: the given one, else the address.
-///
-/// The pinned SDK writes an encrypted field holding its default value -- an
-/// empty string -- as a bare `""` instead of ciphertext
-/// (`encrypt_and_map_inner`), where the official client encrypts every
-/// non-null value (`CryptoMapper.encryptValue`). The draft is stored either
-/// way, but with an empty sender name, recipient name and bodyText the live
-/// server answered `SendDraftService` with 500; with the address in the
-/// names and the body in bodyText it answers 201. TutaBridge's live-tested
-/// send makes the same two fallbacks.
-pub(crate) fn encrypted_name(name: &str, address: &str) -> String {
-    if name.is_empty() { address } else { name }.to_string()
-}
-
 pub(crate) fn draft_recipients(recipients: &[Recipient]) -> Vec<DraftRecipient> {
     recipients
         .iter()
         .map(|r| DraftRecipient {
             _id: None,
-            name: encrypted_name(&r.name, &r.address),
+            name: r.name.clone(),
             mailAddress: r.address.clone(),
             _errors: Default::default(),
         })
@@ -464,7 +450,7 @@ pub(crate) fn reply_addresses(reply_tos: &[Recipient]) -> Vec<EncryptedMailAddre
         .iter()
         .map(|r| EncryptedMailAddress {
             _id: None,
-            name: encrypted_name(&r.name, &r.address),
+            name: r.name.clone(),
             address: r.address.clone(),
             _errors: Default::default(),
         })
@@ -490,11 +476,9 @@ pub(crate) fn draft_payload(
     DraftData {
         _id: None,
         subject: content.subject.to_string(),
-        // The official client leaves bodyText empty, which it encrypts; the
-        // pinned SDK would send a bare "" instead (see `encrypted_name`), so
-        // it carries the body too, as TutaBridge's live-tested send does.
-        bodyText: content.body_html.to_string(),
-        senderName: encrypted_name(content.sender_name, content.sender),
+        // The body travels compressed, as the official client sends it.
+        bodyText: String::new(),
+        senderName: content.sender_name.to_string(),
         senderMailAddress: content.sender.to_string(),
         // `send` sets it for a confidential send (see `delivery::plan`);
         // never flipped silently.
@@ -626,7 +610,6 @@ async fn send(
             )
         }
     };
-    let sender_display_name = encrypted_name(&sender_name, &sender);
     let file_data: Vec<FileData> = staged
         .iter()
         .map(|s| FileData {
@@ -774,7 +757,7 @@ async fn send(
                     internal: internal_keys.into_iter().map(|key| key.key_data).collect(),
                     secure_external,
                 },
-                &sender_display_name,
+                &sender_name,
                 &randomizer,
             ) {
                 Ok(keys) => (keys, delivered),
@@ -1123,18 +1106,16 @@ mod tests {
     }
 
     #[test]
-    fn no_encrypted_draft_text_is_left_empty() {
-        // The pinned SDK sends an empty encrypted string as a bare "", which
-        // the send service fails on: names fall back to the address and the
-        // body rides in bodyText as well.
+    fn draft_text_is_written_as_the_official_client_writes_it() {
+        // Names stay as given, empty ones included, and the body travels
+        // only compressed.
         let unnamed = [Recipient::new("", "bo@example.com")];
         let payload = draft_payload(&content("", &unnamed), Vec::new());
-        assert_eq!(payload.senderName, "ada@tuta.com");
-        assert_eq!(payload.toRecipients[0].name, "bo@example.com");
-        assert_eq!(payload.bodyText, "<p>body</p>");
-        assert_eq!(encrypted_name("Bo", "bo@example.com"), "Bo");
+        assert_eq!(payload.senderName, "");
+        assert_eq!(payload.toRecipients[0].name, "");
+        assert_eq!(payload.bodyText, "");
         let replies = reply_addresses(&[Recipient::new("", "r@x.io")]);
-        assert_eq!(replies[0].name, "r@x.io");
+        assert_eq!(replies[0].name, "");
     }
 
     #[test]
