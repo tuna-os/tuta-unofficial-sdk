@@ -12,6 +12,9 @@ All notable changes to this project are listed here. The format follows
   `SendDraftService`: the SDK patch `08-encrypt-default-values.patch` encrypts
   values equal to their type's default (`false`, `0`, `""`) instead of
   writing a bare `""` (tutabridge#147, #100).
+- Drafts carry names and body as the official client writes them, now that
+  default values are encrypted: an empty name stays empty instead of becoming
+  the address, and the body travels only compressed.
 - A failed request now drops a kept session in `tuta_helper::respond`, not only in
   `serve`, so any front end that keeps sessions gets the rule.
 
