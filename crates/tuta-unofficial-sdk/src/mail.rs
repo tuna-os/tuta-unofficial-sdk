@@ -56,6 +56,9 @@ impl FolderRole {
     }
 }
 
+/// TS `MailState.DRAFT`.
+const MAIL_STATE_DRAFT: i64 = 0;
+
 /// One folder of the tree.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Folder {
@@ -132,6 +135,7 @@ impl Address {
 ///   account has TutaCrypt keys. None when Tuta recorded none.
 /// - `envelope_sender` is the address that really handed the mail over
 ///   (SMTP's envelope sender) when it differs from `sender`.
+/// - `is_draft` is true for a mail in the draft state that has a draft body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MailHeader {
     pub id: Id,
@@ -148,6 +152,10 @@ pub struct MailHeader {
     pub auth_status: Option<i64>,
     pub encryption_auth_status: Option<i64>,
     pub envelope_sender: Option<String>,
+    /// The mail is in Tuta's draft state with a draft body: the same test a
+    /// draft update applies. A client that saved a draft checks it before
+    /// preparing the next one.
+    pub is_draft: bool,
 }
 
 impl MailHeader {
@@ -171,6 +179,7 @@ impl MailHeader {
             auth_status: mail.authStatus,
             encryption_auth_status: mail.encryptionAuthStatus,
             envelope_sender: mail.differentEnvelopeSender.clone(),
+            is_draft: mail.state == MAIL_STATE_DRAFT && mail.mailDetailsDraft.is_some(),
         })
     }
 
@@ -628,6 +637,7 @@ mod tests {
             auth_status: Some(1),
             encryption_auth_status: Some(2),
             envelope_sender: Some("bounce@mailer.example".into()),
+            is_draft: false,
         }
     }
 
@@ -683,6 +693,14 @@ mod tests {
             clientSpamClassifierResult: None,
             _errors: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_header_is_a_draft_only_in_the_draft_state_with_a_draft_body() {
+        assert!(!MailHeader::of(&mail(), None).unwrap().is_draft);
+        let mut no_body = mail();
+        no_body.state = MAIL_STATE_DRAFT;
+        assert!(!MailHeader::of(&no_body, None).unwrap().is_draft);
     }
 
     #[test]

@@ -1255,6 +1255,7 @@ mod tests {
                 auth_status: Some(0),
                 encryption_auth_status: Some(4),
                 envelope_sender: None,
+                is_draft: false,
             },
             html: "<p>hi</p>".into(),
             headers: String::new(),

@@ -17,6 +17,8 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- `MailHeader` now has `is_draft` (Kotlin `isDraft`), so a client can confirm a
+  saved ID still identifies a draft before preparing the next one (#98).
 - `Message` now exposes `bcc`, so a client can compare a saved draft's To, Cc and Bcc with what it intended.
 - `serve`: a helper run that answers one request per line until stdin
   closes, reusing the session it last resumed for up to 10 minutes. A

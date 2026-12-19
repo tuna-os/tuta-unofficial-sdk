@@ -93,6 +93,8 @@ data class MailHeader(
     @SerialName("auth_status") val authStatus: Int? = null,
     @SerialName("encryption_auth_status") val encryptionAuthStatus: Int? = null,
     @SerialName("envelope_sender") val envelopeSender: String? = null,
+    /** In the draft state with a draft body. */
+    @SerialName("is_draft") val isDraft: Boolean = false,
 )
 
 /** A listed mail: its header and the ids of the labels it carries. */

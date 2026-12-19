@@ -725,6 +725,7 @@ that failed its checks reads like any other.
   `search` row has it only for mail that keeps it on the mail itself, and
   null otherwise: Tuta keeps it with the body, which a listing does not
   load.
+- `is_draft`: true for a mail in the draft state with a draft body.
 - `encryption_auth_status`: the SDK's check of who encrypted an end-to-end
   mail, as Tuta's `EncryptionAuthStatus`: 0 RSA (no authentication), 1
   TutaCrypt with the sender's key confirmed, 2 TutaCrypt with a key that is

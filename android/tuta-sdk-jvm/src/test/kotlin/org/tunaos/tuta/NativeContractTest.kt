@@ -264,7 +264,7 @@ class NativeContractTest {
                           "recipient":null,"is_unread":false,"confidential":true,"conversation":"c",
                           "message_id":"x@y","has_attachments":true,"reply_type":1,
                           "auth_status":1,"encryption_auth_status":2,
-                          "envelope_sender":"bounce@mailer.example","labels":[],
+                          "envelope_sender":"bounce@mailer.example","is_draft":true,"labels":[],
                           "folder":"f/1","new_field":2}],
              "next_cursor":"f/1/AAAA","scanned":3}
             """,
@@ -274,6 +274,7 @@ class NativeContractTest {
         assertEquals(1, search.messages.single().mail.header.authStatus)
         assertEquals(2, search.messages.single().mail.header.encryptionAuthStatus)
         assertEquals("bounce@mailer.example", search.messages.single().mail.header.envelopeSender)
+        assertEquals(true, search.messages.single().mail.header.isDraft)
         assertEquals("f/1/AAAA", search.nextCursor)
         assertEquals(3L, search.scanned)
         val done = TutaJson.decodeFromString(SearchPage.serializer(), """{"messages":[],"next_cursor":null,"scanned":0}""")
