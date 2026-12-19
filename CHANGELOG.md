@@ -25,6 +25,11 @@ All notable changes to this project are listed here. The format follows
   (tuna-os/gtk-office-suite#2535). `Client::keep_sessions` and
   `Client::forget_sessions` give a library client the same reuse.
 
+### Changed
+
+- Extended the `@Ignore`d Kotlin live test (`LiveTest`) to also cover
+  `getMime`, `search`, and `cancelSignIn` (#7).
+
 ### Security
 
 - Contact passwords are read from and written to only contacts owned by the

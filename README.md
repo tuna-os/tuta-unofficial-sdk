@@ -959,10 +959,17 @@ received copy back (body, attachment, MIME), marks it read, and deletes both
 copies for good before closing its session. The helper's signs in once
 through the binary, syncs, reads the newest mail through the `hylki-tuta`
 name and lists labels, then revokes the session; it sends nothing. The
-Kotlin one signs in once through `TutaClient`, restores the session from its
-JSON, syncs the Inbox, reads the newest mail, lists labels, waits for the
-watch's `Ready`, then revokes the session and sees it refused; it sends
-nothing. A TOTP code is good for one sign-in: take a fresh one for each.
+Kotlin one, when `TUTA_LIVE_TOTP` is set, first starts a sign-in without a
+code and cancels the pending second-factor session (`cancelSignIn`), then
+signs in once through `TutaClient`, restores the session from its JSON,
+syncs the Inbox, reads the newest mail and exports its MIME (`getMime`),
+runs a bounded search (`search`), lists labels, waits for the watch's
+`Ready`, then revokes the session and sees it refused; it sends nothing. A
+TOTP code is good for one sign-in: take a fresh one for each.
+
+Live run status: the Kotlin live test and the arm64 on-device check (load
+`libtuta_ffi`, sign in with TOTP, list folders, read one mail) have not been
+run yet and are tracked in #7.
 
 ## Packaging
 
