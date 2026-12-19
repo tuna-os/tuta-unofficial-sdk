@@ -339,6 +339,7 @@ mod tests {
                 encryption_auth_status: None,
                 envelope_sender: None,
                 is_draft: false,
+                is_scheduled: false,
             },
             html: "<p>hi</p>".into(),
             headers: headers.into(),

@@ -739,8 +739,10 @@ that failed its checks reads like any other.
 The numbers are passed on as Tuta sets them, so a value Tuta adds later
 arrives unchanged: treat one this list does not name as not confirmed.
 
-A header's `is_draft` is true for a mail in the draft state with a draft body.
-It is not a sender check, and it does not say whether the draft is scheduled.
+A header's `is_draft` is true for a mail in the draft state with a draft body;
+`is_scheduled` is true when it has a scheduled send time, so a saved draft is
+unscheduled when `is_draft && !is_scheduled`.
+It is not a sender check.
 
 ## Android and the JVM
 

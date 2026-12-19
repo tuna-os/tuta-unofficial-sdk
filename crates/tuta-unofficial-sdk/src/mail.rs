@@ -136,6 +136,8 @@ impl Address {
 /// - `envelope_sender` is the address that really handed the mail over
 ///   (SMTP's envelope sender) when it differs from `sender`.
 /// - `is_draft` is true for a mail in the draft state that has a draft body.
+/// - `is_scheduled` is true when the mail has a send time set (a scheduled
+///   send). A saved draft is unscheduled when `is_draft && !is_scheduled`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MailHeader {
     pub id: Id,
@@ -156,6 +158,8 @@ pub struct MailHeader {
     /// draft update applies. A client that saved a draft checks it before
     /// preparing the next one.
     pub is_draft: bool,
+    /// The mail has a scheduled send time (`sendAt`).
+    pub is_scheduled: bool,
 }
 
 impl MailHeader {
@@ -180,6 +184,7 @@ impl MailHeader {
             encryption_auth_status: mail.encryptionAuthStatus,
             envelope_sender: mail.differentEnvelopeSender.clone(),
             is_draft: mail.state == MAIL_STATE_DRAFT && mail.mailDetailsDraft.is_some(),
+            is_scheduled: mail.sendAt.is_some(),
         })
     }
 
@@ -638,6 +643,7 @@ mod tests {
             encryption_auth_status: Some(2),
             envelope_sender: Some("bounce@mailer.example".into()),
             is_draft: false,
+            is_scheduled: false,
         }
     }
 
@@ -715,6 +721,14 @@ mod tests {
     }
 
     #[test]
+    fn a_header_is_scheduled_only_with_a_send_time() {
+        assert!(!MailHeader::of(&mail(), None).unwrap().is_scheduled);
+        let mut scheduled = mail();
+        scheduled.sendAt = Some(DateTime::from_millis(1));
+        assert!(MailHeader::of(&scheduled, None).unwrap().is_scheduled);
+    }
+
+    #[test]
     fn a_header_carries_what_tuta_found_out_about_the_sender() {
         let plain = MailHeader::of(&mail(), None).unwrap();
         assert_eq!(
@@ -764,7 +778,7 @@ mod tests {
             serde_json::to_value(&listed).unwrap(),
             json!({"id": "l/m", "subject": "s", "date_ms": 7,
                 "sender": {"name": "A", "address": "a@tuta.com"}, "recipient": null,
-                "is_unread": true, "is_draft": false, "confidential": false, "conversation": "c",
+                "is_unread": true, "is_draft": false, "is_scheduled": false, "confidential": false, "conversation": "c",
                 "message_id": null, "has_attachments": false, "reply_type": 0,
                 "auth_status": 1, "encryption_auth_status": 2,
                 "envelope_sender": "bounce@mailer.example", "labels": ["x/y"]})

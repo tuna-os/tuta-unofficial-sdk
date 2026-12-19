@@ -95,6 +95,7 @@ data class MailHeader(
     @SerialName("envelope_sender") val envelopeSender: String? = null,
     /** In the draft state with a draft body. */
     @SerialName("is_draft") val isDraft: Boolean = false,
+    @SerialName("is_scheduled") val isScheduled: Boolean = false,
 )
 
 /** A listed mail: its header and the ids of the labels it carries. */
