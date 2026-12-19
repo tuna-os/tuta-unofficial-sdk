@@ -1,0 +1,39 @@
+# Dependency updates
+
+Decision record for issue #84 (Renovate PRs #25 and #56).
+
+## Why #25 had no checks
+
+Renovate opened #25 on 2026-11-13. `renovate-lockfile.yml` did not exist yet
+(it came in #33, cc3aca4). After that, the lockfile-sync commits were pushed
+with `GITHUB_TOKEN`, and pushes made with `GITHUB_TOKEN` do not start
+`pull_request` workflows. The CI and actions-security runs that the job started
+through `workflow_dispatch` never showed up in the PR's status rollup.
+
+#112 fixed this: the `report` job now copies those results onto the head
+commit as commit statuses, and the `Cargo.lock` path now triggers the workflow.
+
+## #25: mail-parser 1.x
+
+Not adopted now. `src/import/mime.rs` and `src/mime.rs` are ports of the Tuta
+SDK's importer code, which is written against mail-parser 0.10. A major bump
+needs a changelog review against those files first. #25 is closed as not
+planned. Cargo majors stay behind the Dependency Dashboard approval hold in
+`renovate.json`; re-request the bump from the Dashboard when someone takes on
+that review.
+
+## #56: zizmor-action v0.9.2
+
+Closed as superseded. A Renovate bump of a workflow action also has to
+regenerate `.github/workflows/actions.lock` with `gh actions-lock`, which
+Renovate cannot do. Bump actions by hand: change the `uses:` line, run
+`gh actions-lock`, and commit both files. Never hand-edit `actions.lock`.
+
+The zizmor-action v0.8.1 -> v0.9.2 bump itself is not part of this change,
+because `gh actions-lock` could not be run here. It is still open as a manual
+bump.
+
+## Advisory bumps
+
+`vulnerabilityAlerts` in `renovate.json` skips the schedule and the Dashboard
+hold. `cargo-deny` in `ci.yml` and `advisories.yml` is the gate.

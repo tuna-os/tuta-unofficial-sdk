@@ -1,6 +1,7 @@
 # AGENTS.md
 
 Unofficial Rust SDK for Tuta. See `README.md` for the API and security model.
+Dependency update policy and Renovate decisions: `docs/dependency-updates.md`.
 
 ## Layout
 
