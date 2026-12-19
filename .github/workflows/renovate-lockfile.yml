@@ -110,20 +110,6 @@ jobs:
             if [ ! -f "$LOCKFILES/$file" ] || [ -L "$LOCKFILES/$file" ]; then
               echo "$file is not a plain file in the artifact" >&2
               exit 1
-
-      - name: Do not leave pending statuses behind
-        # A newer push cancels this run mid-poll; close out the statuses it
-        # posted on the old SHA so they do not stay pending forever.
-        if: cancelled()
-        env:
-          HEAD_SHA: ${{ needs.push.outputs.head_sha }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for context in CI actions-security; do
-            gh api "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" \
-              --method POST -f state=error -f context="$context" \
-              -f description="Superseded by a newer push" >/dev/null
-          done
             fi
             cp "$LOCKFILES/$file" "$file"
           done
