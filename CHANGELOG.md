@@ -17,6 +17,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- `Message` now exposes `bcc`, so a client can compare a saved draft's To, Cc and Bcc with what it intended.
 - `serve`: a helper run that answers one request per line until stdin
   closes, reusing the session it last resumed for up to 10 minutes. A
   caller that syncs folders and opens mail one request at a time paid a

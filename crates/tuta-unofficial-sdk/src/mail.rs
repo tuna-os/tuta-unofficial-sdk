@@ -14,7 +14,9 @@ use serde::{Serialize, Serializer};
 use std::collections::HashSet;
 use tutabridge_tuta::mail::MailExtensions;
 use tutasdk::{
-    entities::generated::tutanota::{Mail, MailAddress, MailSet, MailSetEntry},
+    entities::generated::tutanota::{
+        Mail, MailAddress, MailDetails, MailSet, MailSetEntry, TutanotaFile,
+    },
     ListLoadDirection,
 };
 
@@ -97,6 +99,10 @@ impl Address {
             name: address.name.clone(),
             address: address.address.clone(),
         }
+    }
+
+    fn list(addresses: &[MailAddress]) -> Vec<Self> {
+        addresses.iter().map(Self::of).collect()
     }
 }
 
@@ -238,8 +244,54 @@ pub struct Message {
     pub headers: String,
     pub to: Vec<Address>,
     pub cc: Vec<Address>,
+    /// The Bcc list as stored, normally set only on drafts and on mail this
+    /// account sent, and empty for received mail.
+    pub bcc: Vec<Address>,
     pub reply_to: Vec<Address>,
     pub attachments: Vec<Attachment>,
+}
+
+impl Message {
+    /// Assemble a decrypted [`Message`] from its header, details, and loaded
+    /// attachments.
+    fn from_details(
+        header: MailHeader,
+        details: MailDetails,
+        attachments: Vec<(TutanotaFile, Vec<u8>)>,
+    ) -> Result<Self> {
+        Ok(Message {
+            header,
+            html: details
+                .body
+                .compressedText
+                .or(details.body.text)
+                .ok_or(Error::IncompleteResponse)?,
+            headers: details
+                .headers
+                .and_then(|h| h.compressedHeaders.or(h.headers))
+                .unwrap_or_default(),
+            to: Address::list(&details.recipients.toRecipients),
+            cc: Address::list(&details.recipients.ccRecipients),
+            bcc: Address::list(&details.recipients.bccRecipients),
+            reply_to: details
+                .replyTos
+                .iter()
+                .map(|a| Address {
+                    name: a.name.clone(),
+                    address: a.address.clone(),
+                })
+                .collect(),
+            attachments: attachments
+                .into_iter()
+                .map(|(file, data)| Attachment {
+                    name: file.name,
+                    mime_type: file.mimeType,
+                    cid: file.cid,
+                    data,
+                })
+                .collect(),
+        })
+    }
 }
 
 /// A decrypted attachment (standard base64 `data` on the wire).
@@ -474,47 +526,7 @@ impl Session {
             return Err(Error::AttachmentFailed);
         }
         let header = MailHeader::read(&mail, message_id, details.authStatus)?;
-        Ok(Message {
-            header,
-            html: details
-                .body
-                .compressedText
-                .or(details.body.text)
-                .ok_or(Error::IncompleteResponse)?,
-            headers: details
-                .headers
-                .and_then(|h| h.compressedHeaders.or(h.headers))
-                .unwrap_or_default(),
-            to: details
-                .recipients
-                .toRecipients
-                .iter()
-                .map(Address::of)
-                .collect(),
-            cc: details
-                .recipients
-                .ccRecipients
-                .iter()
-                .map(Address::of)
-                .collect(),
-            reply_to: details
-                .replyTos
-                .iter()
-                .map(|a| Address {
-                    name: a.name.clone(),
-                    address: a.address.clone(),
-                })
-                .collect(),
-            attachments: attachments
-                .into_iter()
-                .map(|(file, data)| Attachment {
-                    name: file.name,
-                    mime_type: file.mimeType,
-                    cid: file.cid,
-                    data,
-                })
-                .collect(),
-        })
+        Message::from_details(header, details, attachments)
     }
 
     /// Mark up to [`MAIL_BATCH_LIMIT`] mails read or unread.
@@ -749,5 +761,56 @@ mod tests {
             json!({"name": "a.txt", "mime_type": null, "cid": "c1", "data": "aGk="})
         );
         assert!(!format!("{attachment:?}").contains("hi\""));
+    }
+
+    #[test]
+    fn message_reads_bcc_from_details_and_serializes_it() {
+        use tutasdk::entities::generated::tutanota::{
+            Body, EncryptedMailAddress, MailDetails, Recipients,
+        };
+        let address = |name: &str, addr: &str| MailAddress {
+            _id: None,
+            name: name.into(),
+            address: addr.into(),
+            contact: None,
+            _errors: Default::default(),
+        };
+        let details = MailDetails {
+            _id: None,
+            sentDate: DateTime::from_millis(7),
+            authStatus: 0,
+            replyTos: vec![EncryptedMailAddress {
+                _id: None,
+                name: "Reply".into(),
+                address: "reply@example.org".into(),
+                _errors: Default::default(),
+            }],
+            recipients: Recipients {
+                _id: None,
+                toRecipients: vec![address("To", "to@example.org")],
+                ccRecipients: vec![address("Cc", "cc@example.org")],
+                bccRecipients: vec![address("Bcc", "bcc@example.org")],
+            },
+            headers: None,
+            body: Body {
+                _id: None,
+                text: Some("<p>hi</p>".into()),
+                compressedText: None,
+                _errors: Default::default(),
+            },
+        };
+        let message = Message::from_details(header(), details, Vec::new()).unwrap();
+        assert_eq!(
+            message.bcc,
+            vec![Address {
+                name: "Bcc".into(),
+                address: "bcc@example.org".into(),
+            }]
+        );
+        let wire = serde_json::to_value(&message).unwrap();
+        assert_eq!(
+            wire["bcc"],
+            json!([{"name": "Bcc", "address": "bcc@example.org"}])
+        );
     }
 }

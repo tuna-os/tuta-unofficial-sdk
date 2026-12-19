@@ -239,6 +239,9 @@ impl Message {
     /// The message as RFC 5322 MIME (an `.eml` file): the HTML body
     /// base64-encoded, the inline images beside it in `multipart/related`,
     /// the other attachments around both in `multipart/mixed`.
+    ///
+    /// Never writes a `Bcc:` header: `Message` does not distinguish drafts from
+    /// sent or received mail, so received or exported mail must never gain one.
     pub fn to_mime(&self) -> Vec<u8> {
         let header = &self.header;
         let mut head = String::new();
@@ -340,6 +343,7 @@ mod tests {
             headers: headers.into(),
             to: vec![address("", "bo@example.org")],
             cc: Vec::new(),
+            bcc: Vec::new(),
             reply_to: vec![address("Ada", "ada+r@tuta.com")],
             attachments,
         }
@@ -489,5 +493,19 @@ mod tests {
         assert!(!text.contains("multipart/related"));
         assert!(!text.contains("Content-ID"));
         assert!(text.contains("Content-Disposition: attachment;"));
+    }
+
+    #[test]
+    fn bcc_stays_out_of_mime_output() {
+        for message_id in [Some("abc@tuta.com"), None] {
+            let mut msg = message("", message_id, Vec::new());
+            msg.bcc = vec![address("Hidden", "hidden@example.org")];
+            let raw = msg.to_mime();
+            let text = String::from_utf8(raw.clone()).unwrap();
+            assert!(!text.contains("Bcc:"));
+            assert!(!text.contains("hidden@example.org"));
+            let parsed = MessageParser::default().parse(&raw).unwrap();
+            assert!(parsed.bcc().is_none());
+        }
     }
 }
