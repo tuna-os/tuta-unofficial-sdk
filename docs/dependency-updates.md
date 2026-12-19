@@ -15,19 +15,25 @@ commit as commit statuses, and the `Cargo.lock` path now triggers the workflow.
 
 ## #25: mail-parser 1.x
 
-Not adopted now. `src/import/mime.rs` and `src/mime.rs` are ports of the Tuta
-SDK's importer code, which is written against mail-parser 0.10. A major bump
-needs a changelog review against those files first. #25 is closed as not
-planned. Cargo majors stay behind the Dependency Dashboard approval hold in
-`renovate.json`; re-request the bump from the Dashboard when someone takes on
-that review.
+Not adopted now. The importer code in
+`crates/tuta-unofficial-sdk/src/import/mime.rs` and
+`crates/tuta-unofficial-sdk/src/import.rs` (and `tests/live.rs`) is a port of the
+Tuta SDK's importer and is written against mail-parser 0.10.
+`crates/tuta-unofficial-sdk/src/mime.rs` is the RFC 5322 `.eml` builder and uses
+mail-parser only in its tests. A major bump needs a changelog review against
+those files first. Disposition: close #25 as not planned (to be done on GitHub;
+this record does not close it). Cargo majors stay behind the Dependency
+Dashboard approval hold in `renovate.json`; re-request the bump from the
+Dashboard when someone takes on that review.
 
 ## #56: zizmor-action v0.9.2
 
-Closed as superseded. A Renovate bump of a workflow action also has to
-regenerate `.github/workflows/actions.lock` with `gh actions-lock`, which
-Renovate cannot do. Bump actions by hand: change the `uses:` line, run
-`gh actions-lock`, and commit both files. Never hand-edit `actions.lock`.
+Disposition: close #56 as superseded by a manual bump (to be done on GitHub
+once that bump is opened; until then #56 stays as the tracking item). A Renovate
+bump of a workflow action also has to regenerate
+`.github/workflows/actions.lock` with `gh actions-lock`, which Renovate cannot
+do. Bump actions by hand: change the `uses:` line, run `gh actions-lock`, and
+commit both files. Never hand-edit `actions.lock`.
 
 The zizmor-action v0.8.1 -> v0.9.2 bump itself is not part of this change,
 because `gh actions-lock` could not be run here. It is still open as a manual
