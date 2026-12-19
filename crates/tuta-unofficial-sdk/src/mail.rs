@@ -753,7 +753,7 @@ mod tests {
             serde_json::to_value(&listed).unwrap(),
             json!({"id": "l/m", "subject": "s", "date_ms": 7,
                 "sender": {"name": "A", "address": "a@tuta.com"}, "recipient": null,
-                "is_unread": true, "confidential": false, "conversation": "c",
+                "is_unread": true, "is_draft": false, "confidential": false, "conversation": "c",
                 "message_id": null, "has_attachments": false, "reply_type": 0,
                 "auth_status": 1, "encryption_auth_status": 2,
                 "envelope_sender": "bounce@mailer.example", "labels": ["x/y"]})
