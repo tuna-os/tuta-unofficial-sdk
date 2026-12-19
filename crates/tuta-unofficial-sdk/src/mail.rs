@@ -701,6 +701,17 @@ mod tests {
         let mut no_body = mail();
         no_body.state = MAIL_STATE_DRAFT;
         assert!(!MailHeader::of(&no_body, None).unwrap().is_draft);
+
+        let body = || IdTupleGenerated::new(GeneratedId("dl".into()), GeneratedId("de".into()));
+        let mut draft = mail();
+        draft.state = MAIL_STATE_DRAFT;
+        draft.mailDetailsDraft = Some(body());
+        assert!(MailHeader::of(&draft, None).unwrap().is_draft);
+
+        let mut sent = mail();
+        sent.state = 2;
+        sent.mailDetailsDraft = Some(body());
+        assert!(!MailHeader::of(&sent, None).unwrap().is_draft);
     }
 
     #[test]
