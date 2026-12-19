@@ -600,6 +600,7 @@ impl Walk<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tutasdk::IdTupleGenerated;
 
     fn query() -> SearchQuery {
         SearchQuery::default()
@@ -751,5 +752,348 @@ mod tests {
         )
         .unwrap();
         assert_eq!(search.keyword.as_deref(), Some("grüsse"));
+    }
+
+    fn addr(name: &str, address: &str) -> MailAddress {
+        MailAddress {
+            _id: None,
+            name: name.into(),
+            address: address.into(),
+            contact: None,
+            _errors: Default::default(),
+        }
+    }
+
+    /// A mail from "Ann <ann@tuta.com>", subject "Quarterly Report",
+    /// received at 1000 ms, read, with `first` as its first recipient.
+    fn mail(first: Option<MailAddress>) -> Mail {
+        Mail {
+            _id: None,
+            _permissions: GeneratedId("p".into()),
+            _format: 0,
+            _ownerEncSessionKey: None,
+            subject: "Quarterly Report".into(),
+            receivedDate: DateTime::from_millis(1000),
+            state: 2,
+            unread: false,
+            confidential: true,
+            replyType: 0,
+            _ownerGroup: None,
+            differentEnvelopeSender: None,
+            listUnsubscribe: false,
+            movedTime: None,
+            phishingStatus: 0,
+            authStatus: None,
+            method: 0,
+            recipientCount: 1,
+            encryptionAuthStatus: None,
+            _ownerKeyVersion: None,
+            processingState: 0,
+            processNeeded: false,
+            sendAt: None,
+            serverClassificationData: None,
+            _kdfNonce: None,
+            sender: addr("Ann", "ann@tuta.com"),
+            attachments: Vec::new(),
+            conversationEntry: IdTupleGenerated::new(
+                GeneratedId("c".into()),
+                GeneratedId("e".into()),
+            ),
+            firstRecipient: first,
+            mailDetails: None,
+            mailDetailsDraft: None,
+            bucketKey: None,
+            sets: Vec::new(),
+            clientSpamClassifierResult: None,
+            _errors: Default::default(),
+        }
+    }
+
+    fn details(
+        to: &[MailAddress],
+        cc: &[MailAddress],
+        bcc: &[MailAddress],
+        html: &str,
+    ) -> MailDetails {
+        use tutasdk::entities::generated::tutanota::{Body, Recipients};
+        MailDetails {
+            _id: None,
+            sentDate: DateTime::from_millis(1000),
+            authStatus: 0,
+            replyTos: Vec::new(),
+            recipients: Recipients {
+                _id: None,
+                toRecipients: to.to_vec(),
+                ccRecipients: cc.to_vec(),
+                bccRecipients: bcc.to_vec(),
+            },
+            headers: None,
+            body: Body {
+                _id: None,
+                text: Some(html.into()),
+                compressedText: None,
+                _errors: Default::default(),
+            },
+        }
+    }
+
+    fn search(q: SearchQuery) -> Search {
+        Search::new(q, 10).unwrap()
+    }
+
+    #[test]
+    fn on_header_bounds_the_date_after_inclusive_before_exclusive() {
+        let m = mail(None);
+        let after = |ms| {
+            search(SearchQuery {
+                after_ms: Some(ms),
+                ..query()
+            })
+            .on_header(&m)
+        };
+        assert_eq!(after(1000), Some(true));
+        assert_eq!(after(999), Some(true));
+        assert_eq!(after(1001), Some(false));
+        let before = |ms| {
+            search(SearchQuery {
+                before_ms: Some(ms),
+                ..query()
+            })
+            .on_header(&m)
+        };
+        assert_eq!(before(1001), Some(true));
+        assert_eq!(before(1000), Some(false));
+        assert_eq!(before(999), Some(false));
+        let both = search(SearchQuery {
+            after_ms: Some(1000),
+            before_ms: Some(1001),
+            ..query()
+        });
+        assert_eq!(both.on_header(&m), Some(true));
+    }
+
+    #[test]
+    fn on_header_filters_on_the_read_flag() {
+        let mut m = mail(None);
+        let unread = |flag| {
+            search(SearchQuery {
+                is_unread: Some(flag),
+                ..query()
+            })
+        };
+        assert_eq!(unread(true).on_header(&m), Some(false));
+        assert_eq!(unread(false).on_header(&m), Some(true));
+        m.unread = true;
+        assert_eq!(unread(true).on_header(&m), Some(true));
+        assert_eq!(unread(false).on_header(&m), Some(false));
+    }
+
+    #[test]
+    fn on_header_matches_subject_and_sender_as_folded_substrings() {
+        let m = mail(None);
+        let q = |subject: Option<&str>, sender: Option<&str>| {
+            search(SearchQuery {
+                subject: subject.map(Into::into),
+                sender: sender.map(Into::into),
+                ..query()
+            })
+            .on_header(&m)
+        };
+        assert_eq!(q(Some("QUARTERLY"), None), Some(true));
+        assert_eq!(q(Some("annual"), None), Some(false));
+        assert_eq!(q(None, Some("ANN@tuta")), Some(true));
+        // The sender's display name counts as well as the address.
+        assert_eq!(q(None, Some("ann ann@")), Some(true));
+        assert_eq!(q(None, Some("bob")), Some(false));
+        assert_eq!(q(Some("report"), Some("ann")), Some(true));
+        assert_eq!(q(Some("report"), Some("bob")), Some(false));
+        assert_eq!(q(Some("nope"), Some("ann")), Some(false));
+    }
+
+    #[test]
+    fn on_header_settles_a_recipient_on_the_first_recipient_only() {
+        let q = search(SearchQuery {
+            recipient: Some("BOB@".into()),
+            ..query()
+        });
+        // A first recipient that matches settles it without the body.
+        assert_eq!(
+            q.on_header(&mail(Some(addr("Bob", "bob@x.org")))),
+            Some(true)
+        );
+        // One that does not, or none at all, leaves it to the body: the
+        // mail may have other recipients.
+        assert_eq!(q.on_header(&mail(Some(addr("Cy", "cy@x.org")))), None);
+        assert_eq!(q.on_header(&mail(None)), None);
+    }
+
+    #[test]
+    fn on_header_settles_a_keyword_on_subject_sender_or_first_recipient() {
+        let k = |w: &str| {
+            search(SearchQuery {
+                keyword: Some(w.into()),
+                ..query()
+            })
+        };
+        let m = mail(Some(addr("Bob", "bob@x.org")));
+        assert_eq!(k("quarterly").on_header(&m), Some(true));
+        assert_eq!(k("ann@tuta").on_header(&m), Some(true));
+        assert_eq!(k("bob@x").on_header(&m), Some(true));
+        // Anywhere else the keyword could be is in the body.
+        assert_eq!(k("zebra").on_header(&m), None);
+    }
+
+    #[test]
+    fn on_header_rules_out_before_asking_for_the_body() {
+        // A non-matching cheap criterion wins over a keyword or recipient
+        // that would need the body.
+        let m = mail(None);
+        for q in [
+            SearchQuery {
+                subject: Some("zzz".into()),
+                keyword: Some("zebra".into()),
+                ..query()
+            },
+            SearchQuery {
+                sender: Some("zzz".into()),
+                recipient: Some("zebra".into()),
+                ..query()
+            },
+            SearchQuery {
+                is_unread: Some(true),
+                keyword: Some("zebra".into()),
+                ..query()
+            },
+            SearchQuery {
+                after_ms: Some(2000),
+                recipient: Some("zebra".into()),
+                ..query()
+            },
+            SearchQuery {
+                before_ms: Some(1000),
+                keyword: Some("zebra".into()),
+                ..query()
+            },
+        ] {
+            assert_eq!(search(q.clone()).on_header(&m), Some(false), "{q:?}");
+        }
+        // A matching cheap criterion still leaves the unsettled one open.
+        let q = search(SearchQuery {
+            subject: Some("report".into()),
+            keyword: Some("zebra".into()),
+            ..query()
+        });
+        assert_eq!(q.on_header(&m), None);
+    }
+
+    #[test]
+    fn on_header_needs_both_recipient_and_keyword_settled() {
+        let m = mail(Some(addr("Bob", "bob@x.org")));
+        let both = search(SearchQuery {
+            recipient: Some("bob".into()),
+            keyword: Some("zebra".into()),
+            ..query()
+        });
+        assert_eq!(both.on_header(&m), None);
+        let both = search(SearchQuery {
+            recipient: Some("zebra".into()),
+            keyword: Some("quarterly".into()),
+            ..query()
+        });
+        assert_eq!(both.on_header(&m), None);
+        let both = search(SearchQuery {
+            recipient: Some("bob".into()),
+            keyword: Some("quarterly".into()),
+            ..query()
+        });
+        assert_eq!(both.on_header(&m), Some(true));
+    }
+
+    #[test]
+    fn on_details_matches_a_recipient_in_to_cc_bcc_or_first_recipient() {
+        let d = details(
+            &[addr("To", "to@x.org")],
+            &[addr("Cc", "cc@x.org")],
+            &[addr("Bcc", "bcc@x.org")],
+            "<p>hi</p>",
+        );
+        let m = mail(Some(addr("First", "first@x.org")));
+        let r = |w: &str| {
+            search(SearchQuery {
+                recipient: Some(w.into()),
+                ..query()
+            })
+            .on_details(&m, &d)
+        };
+        assert!(r("to@x"));
+        assert!(r("CC@x"));
+        assert!(r("bcc@x"));
+        assert!(r("first@x"));
+        assert!(!r("other@x"));
+        // Without a recipient criterion the details alone decide nothing.
+        assert!(search(SearchQuery {
+            subject: Some("report".into()),
+            ..query()
+        })
+        .on_details(&m, &d));
+    }
+
+    #[test]
+    fn on_details_matches_a_keyword_in_headers_recipients_or_the_stripped_body() {
+        let d = details(
+            &[addr("To", "to@x.org")],
+            &[],
+            &[addr("Bcc", "bcc@x.org")],
+            "<style>.hidden{}</style><p>Meet at the <b>Harbour</b> &amp; Pier</p>",
+        );
+        let m = mail(None);
+        let k = |w: &str| {
+            search(SearchQuery {
+                keyword: Some(w.into()),
+                ..query()
+            })
+            .on_details(&m, &d)
+        };
+        assert!(k("quarterly"));
+        assert!(k("ann@tuta"));
+        assert!(k("bcc@x"));
+        assert!(k("HARBOUR"));
+        assert!(k("harbour & pier"));
+        assert!(!k("<b>"));
+        assert!(!k("hidden"));
+        assert!(!k("zebra"));
+    }
+
+    #[test]
+    fn on_details_needs_the_recipient_and_the_keyword_together() {
+        let d = details(&[addr("To", "to@x.org")], &[], &[], "<p>harbour</p>");
+        let m = mail(None);
+        let q = |recipient: &str, keyword: &str| {
+            search(SearchQuery {
+                recipient: Some(recipient.into()),
+                keyword: Some(keyword.into()),
+                ..query()
+            })
+            .on_details(&m, &d)
+        };
+        assert!(q("to@x", "harbour"));
+        assert!(!q("to@x", "zebra"));
+        assert!(!q("nobody", "harbour"));
+    }
+
+    #[test]
+    fn on_details_reads_the_compressed_body_before_the_plain_one() {
+        let mut d = details(&[], &[], &[], "<p>plain</p>");
+        d.body.compressedText = Some("<p>packed</p>".into());
+        let m = mail(None);
+        let k = |w: &str| {
+            search(SearchQuery {
+                keyword: Some(w.into()),
+                ..query()
+            })
+            .on_details(&m, &d)
+        };
+        assert!(k("packed"));
+        assert!(!k("plain"));
     }
 }
