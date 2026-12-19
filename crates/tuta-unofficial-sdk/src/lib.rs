@@ -67,6 +67,7 @@ mod error;
 mod ids;
 mod import;
 mod mail;
+mod mail_set_kind;
 mod mailbox_ops;
 mod mime;
 pub mod search;
@@ -80,7 +81,8 @@ mod watch;
 pub const MAIL_BATCH_LIMIT: usize = 50;
 
 pub use client::{
-    Client, PendingSession, SavedSession, Session, SignInError, DEFAULT_CLIENT_NAME, TUTA_URL,
+    Client, PendingSession, SavedSession, Session, SignInError, DEFAULT_CLIENT_NAME,
+    KEPT_SESSION_LIFETIME, TUTA_URL,
 };
 pub use delivery::{KeyProtocol, RecipientReport};
 pub use error::{Error, Result};

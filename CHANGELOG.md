@@ -4,6 +4,32 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) (0.x: the API may still change).
 
+## [Unreleased]
+
+### Fixed
+
+- Sending to recipients outside Tuta no longer fails with a 500 from
+  `SendDraftService`: the SDK patch `08-encrypt-default-values.patch` encrypts
+  values equal to their type's default (`false`, `0`, `""`) instead of
+  writing a bare `""` (tutabridge#147, #100).
+- A failed request now drops a kept session in `tuta_helper::respond`, not only in
+  `serve`, so any front end that keeps sessions gets the rule.
+
+### Added
+
+- `Message` now exposes `bcc`, so a client can compare a saved draft's To, Cc and Bcc with what it intended.
+- `serve`: a helper run that answers one request per line until stdin
+  closes, reusing the session it last resumed for up to 10 minutes. A
+  caller that syncs folders and opens mail one request at a time paid a
+  2-7 s session resume, and the type model's download, on every one
+  (tuna-os/gtk-office-suite#2535). `Client::keep_sessions` and
+  `Client::forget_sessions` give a library client the same reuse.
+
+### Security
+
+- Contact passwords are read from and written to only contacts owned by the
+  user's contact group (`07-own-contact-group.patch`).
+
 ## [0.3.2] - 2026-12-05
 
 ### Added

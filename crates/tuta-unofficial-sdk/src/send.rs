@@ -18,6 +18,7 @@ use crate::{
     delivery::{self, Delivered, RecipientReport},
     diag,
     ids::{id, Id},
+    mail_set_kind::{SENT_FOLDER_TYPE, TRASH_FOLDER_TYPE},
     thread::{self, Thread},
     transport::{Submit, SubmitRecord},
     Error, Result, Session,
@@ -65,9 +66,6 @@ use tutasdk::{
 // update a draft past this body size.
 /// The largest HTML body a send or draft takes, as the official client caps it.
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
-// Folder types, per `FolderRole::of`.
-pub(crate) const SENT_FOLDER_TYPE: i64 = 2;
-pub(crate) const TRASH_FOLDER_TYPE: i64 = 3;
 const METHOD_NONE: i64 = 0;
 // The notification language on the send call. Only the server's notification
 // mail to a password-protected recipient reads it; an ordinary or all-Tuta

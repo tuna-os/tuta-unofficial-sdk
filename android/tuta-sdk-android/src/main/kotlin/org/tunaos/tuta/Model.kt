@@ -158,6 +158,7 @@ data class Message(
     val headers: String,
     val to: List<Address>,
     val cc: List<Address>,
+    val bcc: List<Address> = emptyList(),
     @SerialName("reply_to") val replyTo: List<Address>,
     val attachments: List<Attachment>,
 )

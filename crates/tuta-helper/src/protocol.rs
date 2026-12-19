@@ -1231,4 +1231,43 @@ mod tests {
         )
         .is_err());
     }
+
+    #[test]
+    fn message_reply_carries_bcc() {
+        use tuta_unofficial_sdk::{Address, MailHeader, Message};
+        let address = |name: &str, addr: &str| Address {
+            name: name.into(),
+            address: addr.into(),
+        };
+        let message = Message {
+            header: MailHeader {
+                id: Id::parse("l/m").unwrap(),
+                subject: "s".into(),
+                date_ms: 7,
+                sender: address("A", "a@tuta.com"),
+                recipient: None,
+                is_unread: false,
+                confidential: true,
+                conversation: "c".into(),
+                message_id: None,
+                has_attachments: false,
+                reply_type: 0,
+                auth_status: Some(0),
+                encryption_auth_status: Some(4),
+                envelope_sender: None,
+            },
+            html: "<p>hi</p>".into(),
+            headers: String::new(),
+            to: vec![address("To", "to@example.org")],
+            cc: vec![address("Cc", "cc@example.org")],
+            bcc: vec![address("Hidden", "hidden@example.org")],
+            reply_to: Vec::new(),
+            attachments: Vec::new(),
+        };
+        let wire = value(message);
+        assert_eq!(
+            wire["bcc"],
+            json!([{"name": "Hidden", "address": "hidden@example.org"}])
+        );
+    }
 }

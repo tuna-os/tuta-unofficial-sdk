@@ -1,0 +1,171 @@
+Contact passwords only on the user's own contacts (tuta-unofficial-sdk)
+
+ContactFacade::is_own_contact accepts a contact only when its owner group
+is the user's single contact group: exactly one membership names the
+group, that membership is of the contact type, and it is not the user
+group. set_preshared_password refuses any other contact, and the crate's
+contact loading keeps only such contacts, so a preshared password is read
+from and written to the contact group's own contacts alone.
+
+diff --git a/tuta-sdk/rust/sdk/src/contacts/contact_facade.rs b/tuta-sdk/rust/sdk/src/contacts/contact_facade.rs
+index 70225bf..6d18ce4 100644
+--- a/tuta-sdk/rust/sdk/src/contacts/contact_facade.rs
++++ b/tuta-sdk/rust/sdk/src/contacts/contact_facade.rs
+@@ -1,6 +1,6 @@
+ #[cfg_attr(test, mockall_double::double)]
+ use crate::crypto_entity_client::CryptoEntityClient;
+-use crate::entities::generated::sys::{Patch, PatchList, RootInstance};
++use crate::entities::generated::sys::{GroupMembership, Patch, PatchList, RootInstance};
+ use crate::entities::generated::tutanota::ContactList;
+ use crate::entities::Entity;
+ use crate::groups::GroupType;
+@@ -140,6 +140,34 @@ impl ContactFacade {
+ 		Ok(IdTupleGenerated::new(contact_list.contacts, element_id))
+ 	}
+ 
++	/// Whether `contact` is owned by the user's contact group: exactly one
++	/// membership names its `_ownerGroup`, that membership is of the contact
++	/// type, it is not the user group, and it is the only contact membership.
++	/// The memberships come from the server too, so a group listed twice
++	/// (under two types) is refused. A secret is read from or written to a
++	/// contact only when this holds.
++	pub fn is_own_contact(&self, contact: &Contact) -> bool {
++		let Some(owner_group) = &contact._ownerGroup else {
++			return false;
++		};
++		let user = self.user_facade.get_user();
++		let contact_type = Some(GroupType::Contact as i64);
++		let naming: Vec<&GroupMembership> = user
++			.memberships
++			.iter()
++			.filter(|membership| &membership.group == owner_group)
++			.collect();
++		let contact_groups = user
++			.memberships
++			.iter()
++			.filter(|membership| membership.groupType == contact_type)
++			.count();
++		&user.userGroup.group != owner_group
++			&& contact_groups == 1
++			&& naming.len() == 1
++			&& naming[0].groupType == contact_type
++	}
++
+ 	/// Replaces a stored contact's `presharedPassword` alone, as the PATCH TS
+ 	/// `EntityClient.update` sends after `SendMailModel.updateContacts`
+ 	/// changed it. The value is encrypted with the contact's own session key,
+@@ -166,6 +194,11 @@ impl ContactFacade {
+ 				"contact without an owner key".to_string(),
+ 			));
+ 		};
++		if !self.is_own_contact(contact) {
++			return Err(ApiCallError::internal(
++				"contact not owned by the contact group".to_string(),
++			));
++		}
+ 		let owner_key = self
+ 			.key_loader_facade
+ 			.load_sym_group_key(
+@@ -382,7 +415,7 @@ mod contact_facade_integration_tests {
+ 		let facade = ContactFacade {
+ 			crypto_entity_client: Arc::new(entities),
+ 			type_model_provider: Arc::new(mock_type_model_provider()),
+-			user_facade: Arc::new(MockUserFacade::default()),
++			user_facade: Arc::new(user_with_contact_group(&group)),
+ 			key_loader_facade: Arc::new(key_loader_facade),
+ 			randomizer_facade: make_thread_rng_facade(),
+ 		};
+@@ -411,6 +444,93 @@ mod contact_facade_integration_tests {
+ 		}
+ 	}
+ 
++	fn user_facade_of(user: User) -> MockUserFacade {
++		let mut user_facade = MockUserFacade::default();
++		let user = Arc::new(user);
++		user_facade
++			.expect_get_user()
++			.returning(move || user.clone());
++		user_facade
++	}
++
++	fn user_with_contact_group(contact_group: &GeneratedId) -> MockUserFacade {
++		user_facade_of(create_mock_user(
++			&GeneratedId::test_random(),
++			contact_group,
++			&GeneratedId::test_random(),
++		))
++	}
++
++	fn membership(group: &GeneratedId, group_type: GroupType) -> GroupMembership {
++		GroupMembership {
++			groupType: Some(group_type as i64),
++			group: group.clone(),
++			..create_test_entity()
++		}
++	}
++
++	async fn password_written(user_facade: MockUserFacade, group: &GeneratedId) -> bool {
++		let group_key = random_key();
++		let contact = stored_contact(group, &group_key, &random_key());
++		let mut key_loader_facade = MockKeyLoaderFacade::default();
++		key_loader_facade
++			.expect_load_sym_group_key()
++			.returning(move |_, _, _| Ok(group_key.clone()));
++		let mut entities = MockCryptoEntityClient::default();
++		entities
++			.expect_patch_instance::<Contact>()
++			.returning(|_, _| Ok(()));
++		let facade = ContactFacade {
++			crypto_entity_client: Arc::new(entities),
++			type_model_provider: Arc::new(mock_type_model_provider()),
++			user_facade: Arc::new(user_facade),
++			key_loader_facade: Arc::new(key_loader_facade),
++			randomizer_facade: make_thread_rng_facade(),
++		};
++		facade
++			.set_preshared_password(&contact, "secret")
++			.await
++			.is_ok()
++	}
++
++	#[tokio::test]
++	async fn a_password_is_written_only_to_a_contact_of_the_contact_group() {
++		let group = GeneratedId::test_random();
++		assert!(password_written(user_with_contact_group(&group), &group).await);
++
++		// Owned by another group of the user, e.g. the mail group.
++		let mut user = create_mock_user(
++			&GeneratedId::test_random(),
++			&GeneratedId::test_random(),
++			&GeneratedId::test_random(),
++		);
++		user.memberships.push(membership(&group, GroupType::Mail));
++		assert!(!password_written(user_facade_of(user), &group).await);
++
++		// Owned by the user group.
++		let user = create_mock_user(&group, &GeneratedId::test_random(), &GeneratedId::test_random());
++		assert!(!password_written(user_facade_of(user), &group).await);
++
++		// The contact group listed a second time under another type.
++		let mut user = create_mock_user(
++			&GeneratedId::test_random(),
++			&group,
++			&GeneratedId::test_random(),
++		);
++		user.memberships.push(membership(&group, GroupType::Mail));
++		assert!(!password_written(user_facade_of(user), &group).await);
++
++		// A second contact group.
++		let mut user = create_mock_user(
++			&GeneratedId::test_random(),
++			&group,
++			&GeneratedId::test_random(),
++		);
++		user.memberships
++			.push(membership(&GeneratedId::test_random(), GroupType::Contact));
++		assert!(!password_written(user_facade_of(user), &group).await);
++	}
++
+ 	#[tokio::test]
+ 	async fn an_aead_contact_is_not_written() {
+ 		let group = GeneratedId::test_random();

@@ -132,3 +132,53 @@ fn the_hylki_tuta_name_speaks_the_same_contract() {
     assert!(ok);
     assert_eq!(stdout, error_line("invalid_request"));
 }
+
+/// A serve run answers its first line, then one line per request, in order,
+/// on one process, and exits cleanly at EOF.
+#[test]
+fn a_serve_run_answers_each_line_and_stops_at_eof() {
+    use std::io::{BufRead, BufReader};
+    let mut child = Command::new(HELPER)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the helper starts");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut next = || {
+        let mut line = String::new();
+        stdout.read_line(&mut line).expect("a reply line");
+        line
+    };
+    stdin
+        .write_all(b"{\"version\":1,\"op\":\"serve\"}\n")
+        .unwrap();
+    assert_eq!(next(), "{\"result\":{\"serving\":true},\"version\":1}\n");
+    // Each answer comes before the next request is written: the run keeps
+    // going between them.
+    for (request, code) in [
+        (&b"{\"version\":1,\"op\":\"star\"}\n"[..], "invalid_request"),
+        (
+            b"{\"version\":2,\"op\":\"login\",\"email\":\"a@b\",\"password\":\"x\"}\n",
+            "unsupported_version",
+        ),
+        (b"garbage\n", "invalid_request"),
+    ] {
+        stdin.write_all(request).unwrap();
+        assert_eq!(next(), error_line(code));
+    }
+    drop(stdin);
+    assert_eq!(next(), "", "nothing after EOF");
+    assert!(child.wait().unwrap().success());
+}
+
+/// Without its newline a serve request is a one-shot request, and serve is
+/// no operation.
+#[test]
+fn a_serve_line_needs_its_newline() {
+    assert_eq!(
+        run(br#"{"version":1,"op":"serve"}"#),
+        error_line("invalid_request")
+    );
+}

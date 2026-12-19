@@ -278,5 +278,30 @@ class NativeContractTest {
         assertEquals(3L, search.scanned)
         val done = TutaJson.decodeFromString(SearchPage.serializer(), """{"messages":[],"next_cursor":null,"scanned":0}""")
         assertNull(done.nextCursor)
+        val withBcc = TutaJson.decodeFromString(
+            Message.serializer(),
+            """
+            {"header":{"id":"m/1","subject":"s","date_ms":5,"sender":{"name":"A","address":"a@x"},
+                       "recipient":null,"is_unread":false,"confidential":true,"conversation":"c",
+                       "message_id":null,"has_attachments":false,"reply_type":0},
+             "html":"<p>hi</p>","headers":"",
+             "to":[{"name":"To","address":"to@x"}],
+             "cc":[],
+             "bcc":[{"name":"Hidden","address":"hidden@x"}],
+             "reply_to":[],"attachments":[]}
+            """,
+        )
+        assertEquals(listOf(Address("Hidden", "hidden@x")), withBcc.bcc)
+        val withoutBcc = TutaJson.decodeFromString(
+            Message.serializer(),
+            """
+            {"header":{"id":"m/1","subject":"s","date_ms":5,"sender":{"name":"A","address":"a@x"},
+                       "recipient":null,"is_unread":false,"confidential":true,"conversation":"c",
+                       "message_id":null,"has_attachments":false,"reply_type":0},
+             "html":"<p>hi</p>","headers":"",
+             "to":[],"cc":[],"reply_to":[],"attachments":[]}
+            """,
+        )
+        assertEquals(emptyList(), withoutBcc.bcc)
     }
 }

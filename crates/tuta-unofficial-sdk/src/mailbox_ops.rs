@@ -12,7 +12,10 @@ use crate::{
     error::api_code,
     ids::{id, Id},
     mail::{IdOutcome, Label, Outcome},
-    send::TRASH_FOLDER_TYPE,
+    mail_set_kind::{
+        CUSTOM_FOLDER_TYPE, IMPORTED_FOLDER_TYPE, LABEL_FOLDER_TYPE, SPAM_FOLDER_TYPE,
+        TRASH_FOLDER_TYPE,
+    },
     Error, Result, Session, MAIL_BATCH_LIMIT,
 };
 use crypto_primitives::{
@@ -38,11 +41,6 @@ use tutasdk::{
     ApiCallError, GeneratedId, IdTupleGenerated, ListLoadDirection, LoggedInSdk,
 };
 
-// TS `MailSetKind`.
-pub(crate) const CUSTOM_FOLDER_TYPE: i64 = 0;
-pub(crate) const SPAM_FOLDER_TYPE: i64 = 5;
-pub(crate) const LABEL_FOLDER_TYPE: i64 = 8;
-pub(crate) const IMPORTED_FOLDER_TYPE: i64 = 9;
 /// TS `MAX_LABELS_PER_MAIL`: the official client never applies more.
 pub const MAX_LABELS_PER_MAIL: usize = 5;
 /// Longest folder or label name accepted, in characters. The official client

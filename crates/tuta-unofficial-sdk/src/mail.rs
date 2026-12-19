@@ -3,15 +3,20 @@
 
 use crate::{
     ids::{id, Id},
-    mailbox_ops::{self, IMPORTED_FOLDER_TYPE},
-    thread, Error, Result, Session, MAIL_BATCH_LIMIT,
+    mail_set_kind::{
+        ARCHIVE_FOLDER_TYPE, DRAFT_FOLDER_TYPE, IMPORTED_FOLDER_TYPE, INBOX_FOLDER_TYPE,
+        SENT_FOLDER_TYPE, SPAM_FOLDER_TYPE, TRASH_FOLDER_TYPE,
+    },
+    mailbox_ops, thread, Error, Result, Session, MAIL_BATCH_LIMIT,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Serialize, Serializer};
 use std::collections::HashSet;
 use tutabridge_tuta::mail::MailExtensions;
 use tutasdk::{
-    entities::generated::tutanota::{Mail, MailAddress, MailSet, MailSetEntry},
+    entities::generated::tutanota::{
+        Mail, MailAddress, MailDetails, MailSet, MailSetEntry, TutanotaFile,
+    },
     ListLoadDirection,
 };
 
@@ -19,8 +24,6 @@ use tutasdk::{
 pub const MAX_PAGE_LIMIT: usize = 1000;
 /// The furthest `sync` pages into a folder.
 pub const MAX_PAGE_OFFSET: usize = 1_000_000;
-/// TS `MailSetKind.INBOX`, what `sync` lists when no folder is named.
-const INBOX_FOLDER_TYPE: i64 = 1;
 
 /// What a system folder is for; custom folders are `Other`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -42,12 +45,12 @@ impl FolderRole {
     /// when the server gives it no name.
     pub(crate) fn of(kind: i64) -> (FolderRole, &'static str) {
         match kind {
-            1 => (FolderRole::Inbox, "Inbox"),
-            2 => (FolderRole::Sent, "Sent"),
-            3 => (FolderRole::Trash, "Trash"),
-            4 => (FolderRole::Archive, "Archive"),
-            5 => (FolderRole::Junk, "Spam"),
-            6 => (FolderRole::Drafts, "Drafts"),
+            INBOX_FOLDER_TYPE => (FolderRole::Inbox, "Inbox"),
+            SENT_FOLDER_TYPE => (FolderRole::Sent, "Sent"),
+            TRASH_FOLDER_TYPE => (FolderRole::Trash, "Trash"),
+            ARCHIVE_FOLDER_TYPE => (FolderRole::Archive, "Archive"),
+            SPAM_FOLDER_TYPE => (FolderRole::Junk, "Spam"),
+            DRAFT_FOLDER_TYPE => (FolderRole::Drafts, "Drafts"),
             _ => (FolderRole::Other, "Folder"),
         }
     }
@@ -96,6 +99,10 @@ impl Address {
             name: address.name.clone(),
             address: address.address.clone(),
         }
+    }
+
+    fn list(addresses: &[MailAddress]) -> Vec<Self> {
+        addresses.iter().map(Self::of).collect()
     }
 }
 
@@ -237,8 +244,54 @@ pub struct Message {
     pub headers: String,
     pub to: Vec<Address>,
     pub cc: Vec<Address>,
+    /// The Bcc list as stored, normally set only on drafts and on mail this
+    /// account sent, and empty for received mail.
+    pub bcc: Vec<Address>,
     pub reply_to: Vec<Address>,
     pub attachments: Vec<Attachment>,
+}
+
+impl Message {
+    /// Assemble a decrypted [`Message`] from its header, details, and loaded
+    /// attachments.
+    fn from_details(
+        header: MailHeader,
+        details: MailDetails,
+        attachments: Vec<(TutanotaFile, Vec<u8>)>,
+    ) -> Result<Self> {
+        Ok(Message {
+            header,
+            html: details
+                .body
+                .compressedText
+                .or(details.body.text)
+                .ok_or(Error::IncompleteResponse)?,
+            headers: details
+                .headers
+                .and_then(|h| h.compressedHeaders.or(h.headers))
+                .unwrap_or_default(),
+            to: Address::list(&details.recipients.toRecipients),
+            cc: Address::list(&details.recipients.ccRecipients),
+            bcc: Address::list(&details.recipients.bccRecipients),
+            reply_to: details
+                .replyTos
+                .iter()
+                .map(|a| Address {
+                    name: a.name.clone(),
+                    address: a.address.clone(),
+                })
+                .collect(),
+            attachments: attachments
+                .into_iter()
+                .map(|(file, data)| Attachment {
+                    name: file.name,
+                    mime_type: file.mimeType,
+                    cid: file.cid,
+                    data,
+                })
+                .collect(),
+        })
+    }
 }
 
 /// A decrypted attachment (standard base64 `data` on the wire).
@@ -473,47 +526,7 @@ impl Session {
             return Err(Error::AttachmentFailed);
         }
         let header = MailHeader::read(&mail, message_id, details.authStatus)?;
-        Ok(Message {
-            header,
-            html: details
-                .body
-                .compressedText
-                .or(details.body.text)
-                .ok_or(Error::IncompleteResponse)?,
-            headers: details
-                .headers
-                .and_then(|h| h.compressedHeaders.or(h.headers))
-                .unwrap_or_default(),
-            to: details
-                .recipients
-                .toRecipients
-                .iter()
-                .map(Address::of)
-                .collect(),
-            cc: details
-                .recipients
-                .ccRecipients
-                .iter()
-                .map(Address::of)
-                .collect(),
-            reply_to: details
-                .replyTos
-                .iter()
-                .map(|a| Address {
-                    name: a.name.clone(),
-                    address: a.address.clone(),
-                })
-                .collect(),
-            attachments: attachments
-                .into_iter()
-                .map(|(file, data)| Attachment {
-                    name: file.name,
-                    mime_type: file.mimeType,
-                    cid: file.cid,
-                    data,
-                })
-                .collect(),
-        })
+        Message::from_details(header, details, attachments)
     }
 
     /// Mark up to [`MAIL_BATCH_LIMIT`] mails read or unread.
@@ -748,5 +761,56 @@ mod tests {
             json!({"name": "a.txt", "mime_type": null, "cid": "c1", "data": "aGk="})
         );
         assert!(!format!("{attachment:?}").contains("hi\""));
+    }
+
+    #[test]
+    fn message_reads_bcc_from_details_and_serializes_it() {
+        use tutasdk::entities::generated::tutanota::{
+            Body, EncryptedMailAddress, MailDetails, Recipients,
+        };
+        let address = |name: &str, addr: &str| MailAddress {
+            _id: None,
+            name: name.into(),
+            address: addr.into(),
+            contact: None,
+            _errors: Default::default(),
+        };
+        let details = MailDetails {
+            _id: None,
+            sentDate: DateTime::from_millis(7),
+            authStatus: 0,
+            replyTos: vec![EncryptedMailAddress {
+                _id: None,
+                name: "Reply".into(),
+                address: "reply@example.org".into(),
+                _errors: Default::default(),
+            }],
+            recipients: Recipients {
+                _id: None,
+                toRecipients: vec![address("To", "to@example.org")],
+                ccRecipients: vec![address("Cc", "cc@example.org")],
+                bccRecipients: vec![address("Bcc", "bcc@example.org")],
+            },
+            headers: None,
+            body: Body {
+                _id: None,
+                text: Some("<p>hi</p>".into()),
+                compressedText: None,
+                _errors: Default::default(),
+            },
+        };
+        let message = Message::from_details(header(), details, Vec::new()).unwrap();
+        assert_eq!(
+            message.bcc,
+            vec![Address {
+                name: "Bcc".into(),
+                address: "bcc@example.org".into(),
+            }]
+        );
+        let wire = serde_json::to_value(&message).unwrap();
+        assert_eq!(
+            wire["bcc"],
+            json!([{"name": "Bcc", "address": "bcc@example.org"}])
+        );
     }
 }

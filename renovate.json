@@ -1,8 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended",
-    "local>tuna-os/.github:throttle"
+    "local>tuna-os/.github"
   ],
   "vulnerabilityAlerts": {
     "description": "Security fixes skip the throttle and Dashboard hold: any time of day, without the Dashboard hold. The throttle preset's PR limits still apply.",
@@ -13,13 +12,6 @@
     "dependencyDashboardApproval": false
   },
   "packageRules": [
-    {
-      "description": "Wait 7 days before taking a new action release (supply-chain cooldown).",
-      "matchManagers": [
-        "github-actions"
-      ],
-      "minimumReleaseAge": "7 days"
-    },
     {
       "description": "Keep non-major cargo updates in their own group so cargo's Dependency Dashboard approval hold does not block github-actions and gradle updates in all-non-major.",
       "matchManagers": [

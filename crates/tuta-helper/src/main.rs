@@ -1,5 +1,6 @@
 //! `tuta-helper`: one JSON request on stdin, one JSON reply on stdout, a
-//! thin front end on `tuta-unofficial-sdk`. The protocol is described in
+//! thin front end on `tuta-unofficial-sdk`. Started with a `serve` line, it
+//! answers one request per line until stdin closes (see `tuta_helper::serve`). The protocol is described in
 //! the repository README and implemented by this crate's library. No IMAP,
 //! SMTP, listener, keyring, database or message logging.
 //!
@@ -12,7 +13,7 @@ use std::{
     io::{self, BufRead, Read, Write},
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
 };
-use tuta_helper::{error_reply, respond, watch, Identity, MAX_REQUEST_BYTES};
+use tuta_helper::{error_reply, respond, serve, watch, Identity, MAX_REQUEST_BYTES};
 use tuta_unofficial_sdk::{diagnostics, Error};
 
 // The pinned SDK may print to stdout, which would corrupt the single-line
@@ -85,6 +86,50 @@ async fn serve_watch(identity: Identity, line: &[u8], quiet: Option<&QuietStdout
     .await;
 }
 
+/// Serve one request per stdin line until EOF (see `tuta_helper::serve`).
+/// Lines are read on a thread of their own, one ahead at most. A line over
+/// the size cap, or one cut off by EOF, is answered and ends the run: what
+/// follows it cannot be told apart from the rest of it.
+async fn serve_lines(identity: Identity, quiet: Option<&QuietStdout>) {
+    let mut out = reply_channel(quiet);
+    let mut emit =
+        |line: serde_json::Value| writeln!(out, "{line}").and_then(|()| out.flush()).is_ok();
+    let client = match identity.client() {
+        Ok(client) => client.keep_sessions(),
+        Err(code) => {
+            emit(error_reply(code));
+            return;
+        }
+    };
+    if !emit(serve::ready()) {
+        return;
+    }
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+    std::thread::spawn(move || {
+        let stdin = io::stdin();
+        loop {
+            let mut line = Vec::new();
+            let read = stdin
+                .lock()
+                .take(MAX_REQUEST_BYTES as u64 + 2)
+                .read_until(b'\n', &mut line);
+            let whole = line.ends_with(b"\n");
+            if read.is_err() || line.is_empty() || tx.blocking_send(line).is_err() || !whole {
+                break;
+            }
+        }
+    });
+    while let Some(mut line) = rx.recv().await {
+        let whole = line.ends_with(b"\n");
+        if whole {
+            line.pop();
+        }
+        if !emit(serve::answer(&client, &line).await) || !whole {
+            break;
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let identity = Identity::from_program(std::env::args_os().next().as_deref());
@@ -96,12 +141,17 @@ async fn main() {
     let quiet = quiet_stdout().ok();
     let mut input = Vec::new();
     let mut stdin = io::stdin().lock().take(MAX_REQUEST_BYTES as u64 + 1);
-    // `watch` is one newline-terminated line on a stdin that stays open;
-    // every other request is read to EOF.
+    // `watch` and `serve` are one newline-terminated line on a stdin that
+    // stays open; every other request is read to EOF.
     let first = stdin.read_until(b'\n', &mut input);
     if first.is_ok() && watch::is_watch(&input) {
         drop(stdin);
         serve_watch(identity, &input, quiet.as_ref()).await;
+        return;
+    }
+    if first.is_ok() && serve::is_serve(&input) {
+        drop(stdin);
+        serve_lines(identity, quiet.as_ref()).await;
         return;
     }
     let response = match first.and_then(|_| stdin.read_to_end(&mut input)) {
