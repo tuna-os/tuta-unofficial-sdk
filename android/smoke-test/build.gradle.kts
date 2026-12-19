@@ -1,5 +1,9 @@
 plugins {
     alias(libs.plugins.android.application)
+    // Pulls the Kotlin Gradle plugin at the version the AAR was built with
+    // (libs.versions.toml `kotlin`) onto AGP's built-in Kotlin: otherwise the
+    // test compiles with AGP's older Kotlin and cannot read the AAR's metadata.
+    alias(libs.plugins.kotlin.serialization)
 }
 
 val repoRoot: File = rootDir.parentFile.parentFile
