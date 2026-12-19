@@ -231,8 +231,15 @@ jobs:
             sudo chmod 666 /dev/kvm
           fi
 
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
-            --force --name tuta-smoke --package "$SYSTEM_IMAGE" --abi x86_64
+            --force --name tuta-smoke --device pixel_6 \
+            --package "$SYSTEM_IMAGE" --abi x86_64
+          if ! "$ANDROID_HOME/emulator/emulator" -list-avds | grep -qx tuta-smoke; then
+            echo "AVD tuta-smoke was not created" >&2
+            exit 1
+          fi
 
           "$ANDROID_HOME/platform-tools/adb" start-server
           "$ANDROID_HOME/emulator/emulator" \
