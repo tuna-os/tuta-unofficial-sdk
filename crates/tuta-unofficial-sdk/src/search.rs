@@ -1104,4 +1104,163 @@ mod tests {
         assert!(k("packed"));
         assert!(!k("plain"));
     }
+
+    #[test]
+    fn text_is_folded_and_addresses_are_name_then_address() {
+        assert_eq!(fold("ÄbC"), "äbc");
+        assert_eq!(fold(""), "");
+        assert_eq!(
+            address_text(&addr("Ann B", "Ann@Tuta.com")),
+            "ann b ann@tuta.com"
+        );
+        assert_eq!(address_text(&addr("", "a@x.io")), " a@x.io");
+    }
+
+    #[test]
+    fn a_text_criterion_may_be_as_long_as_the_limit() {
+        let at = |len: usize| {
+            Search::new(
+                SearchQuery {
+                    keyword: Some("é".repeat(len)),
+                    ..query()
+                },
+                1,
+            )
+        };
+        assert!(at(MAX_SEARCH_TEXT_CHARS).is_ok());
+        assert_eq!(
+            at(MAX_SEARCH_TEXT_CHARS + 1).err(),
+            Some(Error::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn any_one_criterion_is_enough() {
+        let each = [
+            SearchQuery {
+                subject: Some("s".into()),
+                ..query()
+            },
+            SearchQuery {
+                sender: Some("s".into()),
+                ..query()
+            },
+            SearchQuery {
+                recipient: Some("r".into()),
+                ..query()
+            },
+            SearchQuery {
+                after_ms: Some(1),
+                ..query()
+            },
+            SearchQuery {
+                before_ms: Some(1),
+                ..query()
+            },
+            SearchQuery {
+                keyword: Some("k".into()),
+                ..query()
+            },
+        ];
+        for q in each {
+            assert!(Search::new(q.clone(), 1).is_ok(), "{q:?}");
+        }
+        let both = SearchQuery {
+            after_ms: Some(1),
+            before_ms: Some(2),
+            ..query()
+        };
+        assert!(Search::new(both, 1).is_ok());
+    }
+
+    #[test]
+    fn a_cursor_names_its_folder_and_serialises_as_its_text() {
+        let cursor = SearchCursor::parse("fl/fe/AbC-_9").unwrap();
+        assert_eq!(cursor.folder(), &Id::parse("fl/fe").unwrap());
+        assert_eq!(
+            serde_json::to_value(&cursor).unwrap(),
+            serde_json::json!("fl/fe/AbC-_9")
+        );
+        let longest = format!("fl/fe/{}", "a".repeat(64));
+        assert_eq!(SearchCursor::parse(&longest).unwrap().to_string(), longest);
+        let too_long = format!("fl/fe/{}", "a".repeat(65));
+        assert_eq!(
+            SearchCursor::parse(&too_long).err(),
+            Some(Error::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn the_walk_never_starts_above_the_newest_entry_id() {
+        let newest = u64::from(u32::MAX) << 10;
+        let search = |before_ms| {
+            Search::new(
+                SearchQuery {
+                    before_ms: Some(before_ms),
+                    ..query()
+                },
+                10,
+            )
+            .unwrap()
+        };
+        for before in [u64::MAX, newest + 5000] {
+            let (date, _) = mail_set_entry_id::deconstruct(&search(before).first_entry()).unwrap();
+            assert_eq!(date.as_millis(), newest);
+        }
+    }
+
+    #[test]
+    fn the_end_of_the_walk_is_exact_to_the_entry_bucket() {
+        let entry =
+            |ms| mail_set_entry_id::construct(DateTime::from_millis(ms), &GeneratedId::max_id());
+        let bucket = 1_700_000_000_000; // a multiple of 1024
+        let search = |after_ms| {
+            Search::new(
+                SearchQuery {
+                    after_ms: Some(after_ms),
+                    ..query()
+                },
+                10,
+            )
+            .unwrap()
+        };
+        // The bucket's last millisecond is not older than `after`.
+        assert!(!search(bucket + 1023).is_past_end(&entry(bucket)));
+        assert!(search(bucket + 1024).is_past_end(&entry(bucket)));
+        // With no lower bound the walk has no end.
+        let unbounded = Search::new(
+            SearchQuery {
+                before_ms: Some(5),
+                ..query()
+            },
+            10,
+        )
+        .unwrap();
+        assert!(!unbounded.is_past_end(&entry(0)));
+    }
+
+    #[test]
+    fn the_closing_tag_is_found_by_byte_offset() {
+        assert_eq!(find_ignore_ascii_case("ab</STYLE>", "</style"), Some(2));
+        assert_eq!(find_ignore_ascii_case("</style", "</style"), Some(0));
+        assert_eq!(find_ignore_ascii_case("<a></Style>", "</style"), Some(3));
+        assert_eq!(find_ignore_ascii_case("<<</style>", "</style"), Some(2));
+        assert_eq!(find_ignore_ascii_case("ab</sty", "</style"), None);
+        assert_eq!(find_ignore_ascii_case("<a><b>", "</style"), None);
+        assert_eq!(find_ignore_ascii_case("no tags", "</style"), None);
+        assert_eq!(find_ignore_ascii_case("", "</style"), None);
+    }
+
+    #[test]
+    fn html_text_decodes_entities_and_only_skips_whole_tag_names() {
+        assert_eq!(
+            html_text("&lt;a&gt; &quot;q&quot; &#39;s&#39; &amp;amp; x&nbsp;y"),
+            "<a> \"q\" 's' &amp; x y"
+        );
+        assert_eq!(html_text("a<styled>b</styled>c"), "a b c");
+        assert_eq!(html_text("a<style >b</style>c"), "a c");
+        assert_eq!(html_text("a<script\n>b</script>c"), "a c");
+        assert_eq!(html_text("  a \n\t b  "), "a b");
+        assert_eq!(html_text(""), "");
+    }
 }

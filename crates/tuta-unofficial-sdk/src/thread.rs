@@ -525,4 +525,107 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn the_parent_accessor_returns_the_bare_id() {
+        assert_eq!(Thread::default().parent(), None);
+        assert_eq!(
+            thread(Some("<p@x>"), None, None).unwrap().parent(),
+            Some("p@x")
+        );
+    }
+
+    #[test]
+    fn bare_ids_are_trimmed_and_unbracketed_exactly() {
+        assert_eq!(bare_message_id("  <a@x>\n"), Ok("a@x".to_string()));
+        assert_eq!(bare_message_id("a@x"), Ok("a@x".to_string()));
+        assert_eq!(bare_message_id("<a@x>>"), Err(Error::InvalidThread));
+        assert_eq!(bare_message_id("<<a@x>"), Err(Error::InvalidThread));
+        assert_eq!(bare_message_id(" "), Err(Error::InvalidThread));
+        // The longest id fits with brackets around it too.
+        let longest = format!("<{}>", "a".repeat(MAX_MESSAGE_ID_BYTES));
+        assert_eq!(
+            bare_message_id(&longest).map(|id| id.len()),
+            Ok(MAX_MESSAGE_ID_BYTES)
+        );
+    }
+
+    #[test]
+    fn references_split_on_whitespace_and_brackets() {
+        assert_eq!(reference_ids(""), Ok(vec![]));
+        assert_eq!(reference_ids("   "), Ok(vec![]));
+        assert_eq!(
+            reference_ids("  <a@x>  b@x\tc@x\r\n<d@x><e@x>"),
+            Ok(["a@x", "b@x", "c@x", "d@x", "e@x"]
+                .map(String::from)
+                .to_vec())
+        );
+        // A bare id glued to a bracketed one separates at the bracket.
+        assert_eq!(
+            reference_ids("a@x<b@x>"),
+            Ok(vec!["a@x".to_string(), "b@x".to_string()])
+        );
+        assert_eq!(reference_ids("<a@x"), Err(Error::InvalidThread));
+    }
+
+    #[test]
+    fn a_mail_finds_its_own_message_id() {
+        let mail = test_mail();
+        let mut ids = HashMap::new();
+        assert_eq!(message_id_of(&ids, &mail), None);
+        ids.insert("c/other".to_string(), "no@x".to_string());
+        assert_eq!(message_id_of(&ids, &mail), None);
+        ids.insert("c/e".to_string(), "me@x".to_string());
+        assert_eq!(message_id_of(&ids, &mail), Some("me@x"));
+    }
+
+    fn test_mail() -> Mail {
+        use tutasdk::{date::DateTime, entities::generated::tutanota::MailAddress};
+        Mail {
+            _id: None,
+            _permissions: GeneratedId("p".into()),
+            _format: 0,
+            _ownerEncSessionKey: None,
+            subject: "s".into(),
+            receivedDate: DateTime::from_millis(1),
+            state: 2,
+            unread: false,
+            confidential: true,
+            replyType: 0,
+            _ownerGroup: None,
+            differentEnvelopeSender: None,
+            listUnsubscribe: false,
+            movedTime: None,
+            phishingStatus: 0,
+            authStatus: None,
+            method: 0,
+            recipientCount: 1,
+            encryptionAuthStatus: None,
+            _ownerKeyVersion: None,
+            processingState: 0,
+            processNeeded: false,
+            sendAt: None,
+            serverClassificationData: None,
+            _kdfNonce: None,
+            sender: MailAddress {
+                _id: None,
+                name: "A".into(),
+                address: "a@tuta.com".into(),
+                contact: None,
+                _errors: Default::default(),
+            },
+            attachments: Vec::new(),
+            conversationEntry: IdTupleGenerated::new(
+                GeneratedId("c".into()),
+                GeneratedId("e".into()),
+            ),
+            firstRecipient: None,
+            mailDetails: None,
+            mailDetailsDraft: None,
+            bucketKey: None,
+            sets: Vec::new(),
+            clientSpamClassifierResult: None,
+            _errors: Default::default(),
+        }
+    }
 }

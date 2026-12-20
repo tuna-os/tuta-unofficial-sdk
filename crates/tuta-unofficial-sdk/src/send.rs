@@ -1164,4 +1164,128 @@ mod tests {
         };
         assert!(!format!("{attachment:?}").contains("secret"));
     }
+
+    #[test]
+    fn a_recipient_keeps_its_name_and_address_apart() {
+        let r = Recipient::new("Bo", "bo@example.com");
+        assert_eq!(r.name, "Bo");
+        assert_eq!(r.address, "bo@example.com");
+        assert_ne!(r, Recipient::new("bo@example.com", "Bo"));
+    }
+
+    #[test]
+    fn an_attachment_debug_shows_its_size_not_its_bytes() {
+        let attachment = OutgoingAttachment {
+            name: "a.txt".into(),
+            mime_type: "text/plain".into(),
+            cid: Some("c1".into()),
+            data: b"secret body".to_vec(),
+        };
+        assert_eq!(
+            format!("{attachment:?}"),
+            "OutgoingAttachment { name: \"a.txt\", mime_type: \"text/plain\", \
+             cid: Some(\"c1\"), bytes: 11 }"
+        );
+    }
+
+    #[test]
+    fn a_send_trace_hands_back_the_mode_it_recorded() {
+        let trace = SendTrace::new();
+        assert_eq!(trace.delivered(), None);
+        let delivered = Delivered {
+            confidential: true,
+            recipients: Vec::new(),
+            secure_external: vec!["x@example.com".into()],
+        };
+        trace.record(&delivered);
+        assert_eq!(trace.delivered(), Some(delivered.clone()));
+        // A clone of the trace shares the record, as the send and its
+        // timeout handler do.
+        assert_eq!(trace.clone().delivered(), Some(delivered));
+    }
+
+    #[test]
+    fn a_timed_out_send_that_was_accepted_reports_the_recorded_mode() {
+        let delivered = Delivered {
+            confidential: true,
+            recipients: Vec::new(),
+            secure_external: vec!["x@example.com".into()],
+        };
+        let sent = timeout_outcome(Submit::Answered(201), Some(&delivered)).unwrap();
+        assert_eq!(sent.confidential, Some(true));
+        assert_eq!(
+            sent.secure_external,
+            Some(vec!["x@example.com".to_string()])
+        );
+        assert_eq!(sent.internal_recipients, None);
+        assert_eq!(
+            timeout_outcome(Submit::Answered(401), None).err(),
+            Some(Error::SessionRevoked)
+        );
+    }
+
+    #[test]
+    fn an_address_with_a_control_character_is_not_one() {
+        assert!(!valid_address("a\u{0}@x.io"));
+        assert!(!valid_address("a@x\u{7f}.io"));
+        assert!(!valid_address("a\u{a0}@x.io"));
+        assert!(valid_address("a@x.io"));
+        assert!(!valid_address("@"));
+    }
+
+    #[test]
+    fn a_mime_type_with_both_parts_is_kept() {
+        assert_eq!(normalise_mime("a/b"), ("a", "b"));
+        assert_eq!(normalise_mime("/"), ("application", "octet-stream"));
+        assert_eq!(normalise_mime(""), ("application", "octet-stream"));
+    }
+
+    #[test]
+    fn aggregate_ids_are_fresh_url_safe_and_six_characters() {
+        let randomizer = RandomizerFacade::from_core(rand_core::OsRng);
+        let ids: Vec<String> = (0..4)
+            .map(|_| aggregate_id(&randomizer).expect("an id").0)
+            .collect();
+        for id in &ids {
+            assert_eq!(id.len(), 6, "{id}");
+            assert!(
+                id.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+                "{id}"
+            );
+        }
+        assert!(ids.iter().any(|id| *id != ids[0]), "{ids:?}");
+    }
+
+    #[test]
+    fn draft_recipients_and_reply_addresses_keep_order_and_fall_back_to_the_address() {
+        let list = [
+            Recipient::new("Bo", "bo@example.com"),
+            Recipient::new("", "cy@example.com"),
+        ];
+        let drafts = draft_recipients(&list);
+        assert_eq!(
+            drafts
+                .iter()
+                .map(|r| (r.name.as_str(), r.mailAddress.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("Bo", "bo@example.com"),
+                ("cy@example.com", "cy@example.com")
+            ]
+        );
+        let replies = reply_addresses(&list);
+        assert_eq!(
+            replies
+                .iter()
+                .map(|r| (r.name.as_str(), r.address.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("Bo", "bo@example.com"),
+                ("cy@example.com", "cy@example.com")
+            ]
+        );
+        assert!(draft_recipients(&[]).is_empty());
+        assert!(reply_addresses(&[]).is_empty());
+    }
 }

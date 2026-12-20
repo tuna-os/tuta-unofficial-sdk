@@ -171,4 +171,48 @@ mod tests {
         // An address is replaced whatever surrounds it.
         assert_eq!(redact("to <a@b.c>, done"), "to <<address>>, done");
     }
+
+    /// The only test that turns diagnostics on, so the order inside it is
+    /// the order the process sees.
+    #[test]
+    fn enable_turns_diagnostics_on_with_its_prefix() {
+        if !std::env::var_os("TUTA_SDK_DEBUG").is_some_and(|v| v == "1") {
+            assert!(!enabled());
+            assert_eq!(explicit(), None);
+        }
+        enable("probe");
+        assert!(enabled());
+        assert_eq!(explicit(), Some("probe"));
+    }
+
+    #[test]
+    fn only_address_and_token_characters_make_a_word() {
+        for c in ['a', 'Z', '7', 'é', '@', '.', '_', '-', '+', '=', '/', '%'] {
+            assert!(is_word(c), "{c:?}");
+        }
+        for c in [' ', ',', ':', '<', '>', '[', ']', '"', '{', '}', '\n'] {
+            assert!(!is_word(c), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn a_byte_list_is_measured_to_its_closing_bracket() {
+        let chars = |s: &str| s.chars().collect::<Vec<_>>();
+        assert_eq!(byte_list_len(&chars("[1, 2, 3, 4] tail")), Some(12));
+        assert_eq!(byte_list_len(&chars("[1,2,3,4]")), Some(9));
+        assert_eq!(byte_list_len(&chars("[1, 2, 3]")), None);
+        assert_eq!(byte_list_len(&chars("[1, 2, 3, a]")), None);
+        assert_eq!(byte_list_len(&chars("[1, 2, 3, 4")), None);
+        assert_eq!(byte_list_len(&chars("")), None);
+    }
+
+    #[test]
+    fn words_are_replaced_only_when_secret_shaped() {
+        assert_eq!(redact(""), "");
+        assert_eq!(redact("a@b"), "<address>");
+        assert_eq!(redact("x [1, 2] y"), "x [1, 2] y");
+        assert_eq!(redact("12345678"), "<redacted>");
+        assert_eq!(redact("1234567"), "1234567");
+        assert_eq!(redact("é1234567"), "<redacted>");
+    }
 }

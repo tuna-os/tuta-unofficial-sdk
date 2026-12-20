@@ -926,4 +926,16 @@ mod tests {
             serde_json::json!("rsa")
         );
     }
+
+    #[test]
+    fn unique_addresses_keeps_the_first_spelling_and_the_order() {
+        assert_eq!(unique_addresses(&[]), Vec::<String>::new());
+        assert_eq!(
+            unique_addresses(&addresses(&[
+                "B@x.io", "a@x.io", "b@X.io", "A@x.io", "B@x.io"
+            ])),
+            ["B@x.io", "a@x.io"]
+        );
+        assert_eq!(unique_addresses(&addresses(&["a@x.io"])), ["a@x.io"]);
+    }
 }

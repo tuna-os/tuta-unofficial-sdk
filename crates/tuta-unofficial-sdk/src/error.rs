@@ -572,4 +572,165 @@ mod tests {
         );
         assert_eq!(unsupported_factor_code(&[]), Error::UnsupportedSecondFactor);
     }
+
+    fn rest() -> LoginError {
+        LoginError::ApiCall {
+            source: ApiCallError::RestClient {
+                source: RestClientError::NetworkError,
+            },
+        }
+    }
+
+    #[test]
+    fn a_failed_sign_in_reads_each_http_class_on_its_own() {
+        assert_eq!(
+            initiate_error(server(HttpError::RequestTimeoutError)),
+            Error::Timeout
+        );
+        for outage in [
+            HttpError::ConnectionError,
+            HttpError::InternalServerError,
+            HttpError::BadGatewayError,
+            HttpError::ServiceUnavailableError {
+                suspension_time_sec: None,
+            },
+        ] {
+            assert_eq!(initiate_error(server(outage)), Error::TransportFailed);
+        }
+        assert_eq!(
+            initiate_error(server(HttpError::BadRequestError)),
+            Error::LoginFailed
+        );
+        assert_eq!(
+            initiate_error(LoginError::InvalidAccessToken {
+                error_message: String::new()
+            }),
+            Error::LoginFailed
+        );
+    }
+
+    #[test]
+    fn a_failed_second_factor_step_reads_each_http_class_on_its_own() {
+        for submit in [true, false] {
+            assert_eq!(
+                second_factor_error(server(HttpError::InvalidSoftwareVersionError), submit),
+                Error::ClientOutdated
+            );
+            assert_eq!(
+                second_factor_error(server(HttpError::RequestTimeoutError), submit),
+                Error::Timeout
+            );
+            for outage in [
+                HttpError::ConnectionError,
+                HttpError::InternalServerError,
+                HttpError::BadGatewayError,
+                HttpError::LockedError,
+            ] {
+                assert_eq!(
+                    second_factor_error(server(outage), submit),
+                    Error::TransportFailed
+                );
+            }
+            assert_eq!(
+                second_factor_error(server(HttpError::AccessDeactivatedError), submit),
+                Error::PendingSessionExpired
+            );
+        }
+        assert_eq!(second_factor_error(rest(), false), Error::TransportFailed);
+    }
+
+    #[test]
+    fn an_sdk_call_failure_keeps_its_shared_code_or_the_operation_code() {
+        let call = |source: HttpError| {
+            api_code(
+                ApiCallError::ServerResponseError { source },
+                Error::FolderFailed,
+                Error::FolderNotFound,
+            )
+        };
+        assert_eq!(
+            api_code(
+                ApiCallError::RestClient {
+                    source: RestClientError::NetworkError
+                },
+                Error::FolderFailed,
+                Error::FolderNotFound
+            ),
+            Error::TransportFailed
+        );
+        assert_eq!(
+            call(HttpError::InvalidSoftwareVersionError),
+            Error::ClientOutdated
+        );
+        for revoked in [
+            HttpError::SessionExpiredError,
+            HttpError::NotAuthenticatedError,
+            HttpError::AccessBlockedError,
+        ] {
+            assert_eq!(call(revoked), Error::SessionRevoked);
+        }
+        assert_eq!(call(HttpError::NotFoundError), Error::FolderNotFound);
+        assert_eq!(call(HttpError::RequestTimeoutError), Error::Timeout);
+        assert_eq!(call(HttpError::LimitReachedError), Error::LimitReached);
+        for outage in [
+            HttpError::ConnectionError,
+            HttpError::InternalServerError,
+            HttpError::BadGatewayError,
+            HttpError::LockedError,
+        ] {
+            assert_eq!(call(outage), Error::TransportFailed);
+        }
+        assert_eq!(call(HttpError::BadRequestError), Error::FolderFailed);
+        assert_eq!(
+            api_code(
+                ApiCallError::InternalSdkError {
+                    error_message: String::new()
+                },
+                Error::FolderFailed,
+                Error::FolderNotFound
+            ),
+            Error::FolderFailed
+        );
+    }
+
+    #[test]
+    fn a_failed_resume_reads_each_http_class_on_its_own() {
+        for revoked in [
+            HttpError::NotAuthorizedError,
+            HttpError::AccessExpiredError,
+            HttpError::AccessDeactivatedError,
+            HttpError::AccessBlockedError,
+        ] {
+            assert_eq!(resume_error(server(revoked)), Error::SessionRevoked);
+        }
+        for outage in [
+            HttpError::ConnectionError,
+            HttpError::InternalServerError,
+            HttpError::BadGatewayError,
+            HttpError::LockedError,
+        ] {
+            assert_eq!(resume_error(server(outage)), Error::TransportFailed);
+        }
+        assert_eq!(
+            resume_error(LoginError::ApiCall {
+                source: ApiCallError::InternalSdkError {
+                    error_message: String::new()
+                }
+            }),
+            Error::ResumeFailed
+        );
+        assert_eq!(resume_error(rest()), Error::TransportFailed);
+    }
+
+    #[test]
+    fn the_display_and_serde_forms_are_the_code() {
+        assert_eq!(Error::LoginFailed.to_string(), "login_failed");
+        assert_eq!(Error::LoginFailed.code(), "login_failed");
+        assert_eq!(
+            serde_json::to_string(&Error::SendUncertain).unwrap(),
+            "\"send_uncertain\""
+        );
+        assert_eq!(Error::from_code("timeout"), Some(Error::Timeout));
+        assert_eq!(Error::from_code(""), None);
+    }
 }

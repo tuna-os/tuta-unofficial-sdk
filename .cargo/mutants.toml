@@ -16,3 +16,48 @@ examine_globs = [
     "crates/tuta-unofficial-sdk/src/send.rs",
     "crates/tuta-unofficial-sdk/src/thread.rs",
 ]
+
+# Mutants that unit tests cannot reach or observe. Each entry matches the
+# mutant's name (`replace <fn> ...` or `replace X with Y in <fn>`) in one file.
+exclude_re = [
+    # Needs a live LoggedInSdk (key lookup over the network).
+    'delivery\.rs:\d+:\d+: .*(replace|in) \S*\brecipient_keys( |$)',
+    # Needs a live LoggedInSdk (creates the external user on the server).
+    'delivery\.rs:\d+:\d+: .*(replace|in) \S*\bsecure_external_keys( |$)',
+    # Session::send drives a whole send over a live LoggedInSdk.
+    'send\.rs:\d+:\d+: .*(replace|in) \S*\bsend( |$)',
+    # Session::send_within runs the same live send under a timeout.
+    'send\.rs:\d+:\d+: .*(replace|in) \S*\bsend_within( |$)',
+    # Needs a live LoggedInSdk (public-key lookups per recipient).
+    'send\.rs:\d+:\d+: .*(replace|in) \S*\bclassify_recipients( |$)',
+    # Needs a live LoggedInSdk (moves the sent draft to Trash and Sent).
+    'send\.rs:\d+:\d+: .*(replace|in) \S*\btrash_and_sent( |$)',
+    # Needs a live LoggedInSdk (deletes the draft on the server).
+    'send\.rs:\d+:\d+: .*(replace|in) \S*\bcleanup_draft( |$)',
+    # Needs a live LoggedInSdk (resolves the files' session keys on the server).
+    'send\.rs:\d+:\d+: .*(replace|in) \S*\bfile_session_keys( |$)',
+    # Needs a live LoggedInSdk (patches the parent mail on the server).
+    'thread\.rs:\d+:\d+: .*(replace|in) \S*\bmark_parent( |$)',
+    # Needs a live LoggedInSdk (loads conversation entries and the parent mail).
+    'thread\.rs:\d+:\d+: .*(replace|in) \S*\bparent_mail( |$)',
+    # Needs a live LoggedInSdk (encrypts and patches the parent's replyType).
+    'thread\.rs:\d+:\d+: .*(replace|in) \S*\bset_reply_type( |$)',
+    # Needs a live LoggedInSdk (loads the conversation entries of a mail page).
+    'thread\.rs:\d+:\d+: .*(replace|in) \S*\bmessage_ids( |$)',
+    # Session::search walks a live mailbox.
+    'search\.rs:\d+:\d+: .*(replace|in) \S*\bsearch( |$)',
+    # Walk::folder loads a folder's entries from a live mailbox.
+    'search\.rs:\d+:\d+: .*(replace|in) \S*\bfolder( |$)',
+    # Walk::load_mails loads and decrypts mails from a live mailbox.
+    'search\.rs:\d+:\d+: .*(replace|in) \S*\bload_mails( |$)',
+    # Walk::details loads a mail body from a live mailbox.
+    'search\.rs:\d+:\d+: .*(replace|in) \S*\bdetails( |$)',
+    # Stderr only: nothing a test can observe changes when it is mutated.
+    'diag\.rs:\d+:\d+: .*(replace|in) \S*\bfailed( |$)',
+    # Stderr only: the mapped error is the same whatever gets printed.
+    'diag\.rs:\d+:\d+: .*(replace|in) \S*\bfail( |$)',
+    # Stderr only: the line is printed, never returned.
+    'diag\.rs:\d+:\d+: .*(replace|in) \S*\bnote( |$)',
+    # `from = at * 1` never advances: the mutant loops forever instead of failing.
+    'search\.rs:\d+:\d+: replace \+ with \* in find_ignore_ascii_case',
+]

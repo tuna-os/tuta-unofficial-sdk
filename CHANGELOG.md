@@ -9,8 +9,10 @@ All notable changes to this project are listed here. The format follows
 ### Added
 
 - `.cargo/mutants.toml` and a CI `mutants` job run `cargo mutants` over the
-  pure-logic modules of `tuta-unofficial-sdk` (#109). The job is report-only
-  for now and uploads the `mutants.out` report as an artifact.
+  pure-logic modules of `tuta-unofficial-sdk` (#109). The job gates the merge:
+  every mutant must be caught, or excluded in the config with a reason (code
+  that needs a live session or only prints to stderr). It uploads the
+  `mutants.out` report as an artifact.
 - `Session::watch` passes on the event bus's unread counters as
   `WatchEvent::UnreadCounts { unread }`, keyed by the element id of each
   folder or label; the helper's `watch` prints them as `unread_counts` lines
