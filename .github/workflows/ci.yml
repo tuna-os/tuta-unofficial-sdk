@@ -81,7 +81,7 @@ jobs:
           git config --global --add safe.directory '*'
           sh prepare.sh
 
-      - uses: EmbarkStudios/cargo-deny-action@v2.1.1
+      - uses: EmbarkStudios/cargo-deny-action@v2.1.5
         with:
           command: check
           arguments: --all-features
@@ -95,7 +95,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.2
 
       - name: Regenerate and compare
         run: |
@@ -134,7 +134,7 @@ jobs:
           # Tag builds feed the release: they do not restore a cache.
           lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
 
-      - uses: gradle/actions/setup-gradle@v6.4.1
+      - uses: gradle/actions/setup-gradle@v6.5.0
         with:
           cache-disabled: ${{ startsWith(github.ref, 'refs/tags/') }}
 
@@ -201,7 +201,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v6.4.1
+      - uses: gradle/actions/setup-gradle@v6.5.0
         with:
           cache-disabled: ${{ startsWith(github.ref, 'refs/tags/') }}
 
