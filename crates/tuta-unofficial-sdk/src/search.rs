@@ -341,6 +341,14 @@ fn html_text(html: &str) -> String {
     decoded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Entry point for the fuzz targets in `fuzz/` (built with `--cfg fuzzing`).
+#[cfg(fuzzing)]
+#[doc(hidden)]
+#[must_use]
+pub fn fuzz_html_text(html: &str) -> String {
+    html_text(html)
+}
+
 /// The byte offset of the first `needle` in `text`, with ASCII case ignored
 /// in `text`. `needle` is lower-case ASCII and starts with `<`.
 fn find_ignore_ascii_case(text: &str, needle: &str) -> Option<usize> {

@@ -17,6 +17,8 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- `fuzz/`: standalone cargo-fuzz targets for `ImportMessage::parse` and the
+  HTML body stripper (`html_text`), outside the workspace.
 - `MailHeader` now has `is_draft` (Kotlin `isDraft`), so a client can confirm a
   saved ID still identifies a draft before preparing the next one (#98).
 - `MailHeader` now has `is_scheduled` (Kotlin `isScheduled`), so a client can

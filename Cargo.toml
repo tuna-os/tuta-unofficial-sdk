@@ -3,7 +3,7 @@ members = ["crates/tuta-unofficial-sdk", "crates/tuta-helper", "crates/tuta-ffi"
 # prepared/ is written by prepare.sh (the pinned Tuta SDK with sdk-patches/
 # applied, beside tutabridge's crate); upstream/ is the tutabridge
 # submodule. Neither is part of this workspace.
-exclude = ["upstream", "prepared"]
+exclude = ["upstream", "prepared", "fuzz"]
 resolver = "2"
 
 [workspace.package]
@@ -19,6 +19,10 @@ repository = "https://github.com/tuna-os/tuta-unofficial-sdk"
 # a new one has to be split instead.
 [workspace.lints.clippy]
 too_many_lines = "warn"
+
+# cargo-fuzz builds with --cfg fuzzing (fuzz/).
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 # The Android libraries (android/ builds libtuta_ffi with it). Measured on
 # arm64-v8a, stripped as AGP packages it (README, "Library size"): size-first
