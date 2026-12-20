@@ -80,6 +80,9 @@ jobs:
           rustup default stable
 
       - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          # Tag builds feed the release: they do not restore a cache.
+          lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
 
       - name: Prepare the Tuta SDK
         run: |
