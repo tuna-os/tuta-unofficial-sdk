@@ -58,6 +58,13 @@ exclude_re = [
     'diag\.rs:\d+:\d+: .*(replace|in) \S*\bfail( |$)',
     # Stderr only: the line is printed, never returned.
     'diag\.rs:\d+:\d+: .*(replace|in) \S*\bnote( |$)',
-    # `from = at * 1` never advances: the mutant loops forever instead of failing.
-    'search\.rs:\d+:\d+: replace \+ with \* in find_ignore_ascii_case',
+    # `from = at * 1` (or `at - 1`, `at / 1`) never advances: the mutant loops
+    # forever instead of failing.
+    'search\.rs:\d+:\d+: replace \+ with [-*/] in find_ignore_ascii_case',
+    # `i += len` and `i += 1` as `i *= ...` never advance past index 0 in the
+    # redaction scan: the mutant loops forever instead of failing.
+    'diag\.rs:\d+:\d+: replace \+= with \*= in redact',
+    # The draft-create service call carries the mail session key; dropping it
+    # is only observable against a live server (the call is in `send`).
+    'send\.rs:\d+:\d+: delete field session_key from struct ExtraServiceParams',
 ]
