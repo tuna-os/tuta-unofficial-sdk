@@ -103,6 +103,11 @@ class NativeContractTest {
             client.contactPasswords(session, listOf("not an address"))
         }
         fails<TutaException.InvalidRequest>(TutaErrorCode.INVALID_ID) { client.getMime(session, "nope") }
+        fails<TutaException.InvalidRequest>(TutaErrorCode.INVALID_ID) { client.message(session, "nope") }
+        fails<TutaException.InvalidRequest>(TutaErrorCode.INVALID_PAGE) { client.sync(session, limit = 0) }
+        fails<TutaException.Folders>(TutaErrorCode.FOLDER_NOT_FOUND) {
+            client.sync(session, folder = "nope", limit = 10)
+        }
         fails<TutaException.InvalidRequest>(TutaErrorCode.INVALID_PAGE) {
             client.search(session, SearchQuery(keyword = "x"), limit = 0)
         }

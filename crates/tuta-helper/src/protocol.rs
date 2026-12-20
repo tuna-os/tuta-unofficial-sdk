@@ -524,7 +524,6 @@ async fn run(client: &Client, operation: Operation) -> Result<Value> {
             limit,
             offset,
         } => {
-            let session = resume(client, session).await?;
             let page = Page::new(limit, offset)?;
             // A folder that is not even an id names no folder.
             let selected = match folder.as_deref().map(Id::parse) {
@@ -532,11 +531,12 @@ async fn run(client: &Client, operation: Operation) -> Result<Value> {
                 Some(Ok(id)) => Some(id),
                 None => None,
             };
+            let session = resume(client, session).await?;
             Ok(value(session.sync(selected.as_ref(), page).await?))
         }
         Operation::Message { session, id } => {
-            let session = resume(client, session).await?;
             let id = Id::parse(&id)?;
+            let session = resume(client, session).await?;
             Ok(value(session.message(&id).await?))
         }
         Operation::Messages { session, ids } => {
@@ -1120,6 +1120,20 @@ mod tests {
             (
                 format!(r#"{{"version":1,"op":"get_mime",{session},"id":"nope"}}"#),
                 Error::InvalidId,
+            ),
+            (
+                format!(r#"{{"version":1,"op":"message",{session},"id":"nope"}}"#),
+                Error::InvalidId,
+            ),
+            (
+                format!(r#"{{"version":1,"op":"sync",{session},"limit":0,"offset":0}}"#),
+                Error::InvalidPage,
+            ),
+            (
+                format!(
+                    r#"{{"version":1,"op":"sync",{session},"folder":"nope","limit":10,"offset":0}}"#
+                ),
+                Error::FolderNotFound,
             ),
             (
                 format!(r#"{{"version":1,"op":"search",{session},"keyword":"x","limit":0}}"#),
