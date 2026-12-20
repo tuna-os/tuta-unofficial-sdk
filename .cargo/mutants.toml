@@ -1,0 +1,18 @@
+# cargo-mutants configuration (`cargo mutants -p tuta-unofficial-sdk`).
+# Run `sh prepare.sh` first: the workspace builds against prepared/.
+
+# prepared/ is gitignored but the build needs it.
+gitignore = false
+copy_target = false
+cap_lints = true
+additional_cargo_test_args = ["--locked", "--offline"]
+
+# Pure-logic modules only.
+examine_globs = [
+    "crates/tuta-unofficial-sdk/src/delivery.rs",
+    "crates/tuta-unofficial-sdk/src/diag.rs",
+    "crates/tuta-unofficial-sdk/src/error.rs",
+    "crates/tuta-unofficial-sdk/src/search.rs",
+    "crates/tuta-unofficial-sdk/src/send.rs",
+    "crates/tuta-unofficial-sdk/src/thread.rs",
+]

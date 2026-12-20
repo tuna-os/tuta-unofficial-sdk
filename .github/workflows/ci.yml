@@ -64,6 +64,37 @@ jobs:
       - name: Build the example
         run: cargo build --example read_mail --locked --offline
 
+  mutants:
+    name: mutation testing
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2.9.3
+
+      - name: Prepare the Tuta SDK
+        run: |
+          git config --global --add safe.directory '*'
+          sh prepare.sh
+
+      - name: Install cargo-mutants
+        run: cargo install cargo-mutants --version 27.1.0 --locked
+
+      - name: Fetch the crates
+        run: cargo fetch --locked
+
+      - name: Mutate the pure-logic modules
+        run: cargo mutants -p tuta-unofficial-sdk
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
