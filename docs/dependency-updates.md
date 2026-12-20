@@ -28,16 +28,15 @@ Dashboard when someone takes on that review.
 
 ## #56: zizmor-action v0.9.2
 
-Disposition: close #56 as superseded by a manual bump (to be done on GitHub
-once that bump is opened; until then #56 stays as the tracking item). A Renovate
+Disposition: close #56 as superseded (to be done on GitHub). A Renovate
 bump of a workflow action also has to regenerate
 `.github/workflows/actions.lock` with `gh actions-lock`, which Renovate cannot
 do. Bump actions by hand: change the `uses:` line, run `gh actions-lock`, and
 commit both files. Never hand-edit `actions.lock`.
 
-The zizmor-action v0.8.1 -> v0.9.2 bump itself is not part of this change,
-because `gh actions-lock` could not be run here. It is still open as a manual
-bump.
+The zizmor-action v0.8.1 -> v0.9.2 bump landed on main in #122 (commit
+f45b829) with `actions.lock` regenerated, so #56 is superseded and is to be
+closed on GitHub.
 
 ## Advisory bumps
 
