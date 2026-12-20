@@ -63,7 +63,7 @@ release and commit [tutabridge](https://github.com/spartanz51/tutabridge)
 pins, with tutabridge's patches. This repository adds no cipher, key
 derivation or key exchange of its own: it composes the official client's
 service requests on top of the SDK, wraps symmetric keys only with the SDK's
-own AES functions, and exposes a few SDK internals through six small
+own AES functions, and exposes a few SDK internals through eight small
 patches:
 
 - `01-recipient-key-data.patch` exposes
@@ -107,6 +107,12 @@ patches:
   does not own (exactly one membership names the owner group, and it is the
   contact group). The crate reads and writes contact passwords only on such
   contacts. It adds no cryptography.
+- `08-encrypt-default-values.patch` encrypts values that hold their type's
+  default (false, 0, "") like the official client's
+  `CryptoMapper.encryptValue`, instead of writing a bare `""`. The server
+  decrypts a draft's confidential flag and method for external recipients,
+  and `SendDraftService` returns 500 when they arrive as `""`. It adds no
+  cryptography.
 
 Secrets stay secrets: passwords, session tokens and wrapped keys are held in
 `secrecy`/`zeroize` types with no `Debug` form, never go in argv or the
