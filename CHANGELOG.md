@@ -6,6 +6,13 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `Session::watch` passes on the event bus's unread counters as
+  `WatchEvent::UnreadCounts { unread }`, keyed by the element id of each
+  folder or label; the helper's `watch` prints them as `unread_counts` lines
+  (#101).
+
 ### Fixed
 
 - Sending to recipients outside Tuta no longer fails with a 500 from

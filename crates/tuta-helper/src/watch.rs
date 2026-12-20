@@ -5,7 +5,8 @@
 //! the caller stops it. Each line carries `version`:
 //!
 //! - `{"event":"ready"}`, `{"event":"reconnect"}`,
-//!   `{"event":"folders_changed"}`, `{"event":"mail_changed","folder":...}`
+//!   `{"event":"folders_changed"}`, `{"event":"mail_changed","folder":...}`,
+//!   `{"event":"unread_counts","unread":{<folder id>:<count>,...}}`
 //!   as `WatchEvent` describes them;
 //! - a final `{"error":{"code":...}}` when the watch cannot go on.
 //!
@@ -147,6 +148,12 @@ mod tests {
         assert_eq!(
             event_line(&WatchEvent::FoldersChanged),
             json!({"version": 1, "event": "folders_changed"})
+        );
+        assert_eq!(
+            event_line(&WatchEvent::UnreadCounts {
+                unread: [("f1".to_string(), 2)].into()
+            }),
+            json!({"version": 1, "event": "unread_counts", "unread": {"f1": 2}})
         );
         assert_eq!(
             event_line(&WatchEvent::Ready),

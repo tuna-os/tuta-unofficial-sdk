@@ -30,6 +30,7 @@ async-trait = "0.1"
 base64 = "0.22"
 futures-core = "0.3"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 # MIME parsing for `import`, the version and features the official desktop
 # importer (tutanota `src/app-kit/mimimi`) uses, so its conversion ports as is.
 mail-parser = { version = "0.10.2", features = ["full_encoding"] }
@@ -39,5 +40,4 @@ zeroize = "1"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
-serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
