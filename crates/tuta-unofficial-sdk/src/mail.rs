@@ -19,7 +19,7 @@ use tutasdk::{
     entities::generated::tutanota::{
         Mail, MailAddress, MailDetails, MailSet, MailSetEntry, TutanotaFile,
     },
-    ListLoadDirection,
+    ApiCallError, ListLoadDirection,
 };
 
 /// The most mails `sync` lists per page.
@@ -398,6 +398,14 @@ fn folder_row(folder: &MailSet, folder_id: Id) -> Folder {
     }
 }
 
+/// Outcomes for a `mark_read` batch whose chunk failed: the failed id keeps
+/// the shared code of the SDK error (session, rate limit, transport, ...).
+fn mark_read_failure(ids: &[Id], applied: usize, error: ApiCallError) -> Vec<IdOutcome> {
+    diag::failed("mark_read: set unread status", &error);
+    let code = api_code(error, Error::RequestFailed, Error::RequestFailed);
+    prefix_outcomes(ids, applied, Some(code))
+}
+
 impl Session {
     /// The folder tree, labels and the IMPORTED set left out.
     pub async fn folders(&self) -> Result<Vec<Folder>> {
@@ -574,9 +582,7 @@ impl Session {
                 .set_unread_status_for_mails(chunk.to_vec(), unread)
                 .await
             {
-                diag::failed("mark_read: set unread status", &error);
-                let code = api_code(error, Error::RequestFailed, Error::RequestFailed);
-                return Ok(prefix_outcomes(ids, applied, Some(code)));
+                return Ok(mark_read_failure(ids, applied, error));
             }
             applied += chunk.len();
         }
@@ -588,42 +594,40 @@ impl Session {
 mod tests {
     use super::*;
     use serde_json::{json, Value};
-    use tutasdk::{
-        date::DateTime, rest_error::HttpError, ApiCallError, GeneratedId, IdTupleGenerated,
-    };
+    use tutasdk::{date::DateTime, rest_error::HttpError, GeneratedId, IdTupleGenerated};
 
     fn server(source: HttpError) -> ApiCallError {
         ApiCallError::ServerResponseError { source }
     }
 
     #[test]
-    fn api_errors_keep_their_shared_codes() {
-        let map = |source, not_found| {
-            mailbox_ops::fail("test", Error::RequestFailed, not_found)(server(source))
+    fn mark_read_failure_keeps_the_shared_code() {
+        let ids = ids(&["a/a", "b/b", "c/c"]);
+        let code = |source, applied| {
+            let rows = mark_read_failure(&ids, applied, server(source));
+            serde_json::to_value(&rows[applied]).unwrap()["code"].clone()
         };
+        let cases = [
+            (HttpError::NotAuthenticatedError, "session_revoked"),
+            (HttpError::SessionExpiredError, "session_revoked"),
+            (HttpError::InvalidSoftwareVersionError, "client_outdated"),
+            (
+                HttpError::TooManyRequestsError {
+                    suspension_time_sec: None,
+                },
+                "rate_limited",
+            ),
+            (HttpError::RequestTimeoutError, "timeout"),
+            (HttpError::InternalServerError, "transport_failed"),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(code(source, 1), json!(expected));
+        }
+        let rows = mark_read_failure(&ids, 1, server(HttpError::NotAuthenticatedError));
+        assert!(serde_json::to_value(&rows[0]).unwrap()["code"].is_null());
         assert_eq!(
-            map(HttpError::NotAuthenticatedError, Error::RequestFailed),
-            Error::SessionRevoked
-        );
-        assert_eq!(
-            map(HttpError::SessionExpiredError, Error::RequestFailed),
-            Error::SessionRevoked
-        );
-        assert_eq!(
-            map(HttpError::InvalidSoftwareVersionError, Error::RequestFailed),
-            Error::ClientOutdated
-        );
-        assert_eq!(
-            map(HttpError::RequestTimeoutError, Error::RequestFailed),
-            Error::Timeout
-        );
-        assert_eq!(
-            map(HttpError::InternalServerError, Error::RequestFailed),
-            Error::TransportFailed
-        );
-        assert_eq!(
-            map(HttpError::NotFoundError, Error::FolderNotFound),
-            Error::FolderNotFound
+            serde_json::to_value(&rows[2]).unwrap()["code"],
+            json!("not_attempted")
         );
     }
 
