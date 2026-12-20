@@ -51,7 +51,7 @@ pub const MAX_NAME_CHARS: usize = 256;
 const MAX_FOLDER_DEPTH: usize = 64;
 
 /// `api_code` plus a diagnostic line naming the stage.
-fn fail(
+pub(crate) fn fail(
     stage: &'static str,
     fallback: Error,
     not_found: Error,

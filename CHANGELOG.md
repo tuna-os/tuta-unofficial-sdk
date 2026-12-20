@@ -15,6 +15,10 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- `Session::sync`, `Session::message` and `Session::mark_read` keep the shared
+  error codes (`session_revoked`, `client_outdated`, `rate_limited`,
+  `timeout`, `transport_failed`) instead of collapsing them into
+  `request_failed`, and log the failing stage (#118).
 - Sending to recipients outside Tuta no longer fails with a 500 from
   `SendDraftService`: the SDK patch `08-encrypt-default-values.patch` encrypts
   values equal to their type's default (`false`, `0`, `""`) instead of
