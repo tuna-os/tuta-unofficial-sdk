@@ -142,6 +142,11 @@ mod tests {
     }
 
     #[test]
+    fn a_byte_list_after_text_keeps_the_tail() {
+        assert_eq!(redact("key [1, 2, 3, 4] tail"), "key [<bytes>] tail");
+    }
+
+    #[test]
     fn error_names_and_paths_survive() {
         let text = "POST /rest/tutanota/senddraftservice -> 412 ServerResponseError { \
                     source: PreconditionFailedError(None) } [1, 2]";
