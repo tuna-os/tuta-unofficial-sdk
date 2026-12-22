@@ -126,6 +126,52 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
+  fuzz:
+    name: fuzz targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        # cargo-fuzz needs nightly (-Z sanitizer flags).
+        run: |
+          rustup toolchain install nightly --profile minimal --no-self-update
+          rustup default nightly
+
+      - name: Start from the workspace's lock file
+        # fuzz/ is outside the workspace and has no lock file of its own: this
+        # fuzzes the dependency versions the workspace pins. Before the cache
+        # step, whose key hashes it.
+        run: cp Cargo.lock fuzz/Cargo.lock
+
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: fuzz
+          # Tag builds feed the release: they do not restore a cache.
+          lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
+
+      - name: Prepare the Tuta SDK
+        run: |
+          git config --global --add safe.directory '*'
+          sh prepare.sh
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+
+      - name: Build the fuzz targets
+        working-directory: fuzz
+        run: cargo +nightly fuzz build
+
+      - name: Run each fuzz target briefly
+        working-directory: fuzz
+        run: |
+          cargo +nightly fuzz run import_mime -- -max_total_time=20
+          cargo +nightly fuzz run html_text -- -max_total_time=20
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest

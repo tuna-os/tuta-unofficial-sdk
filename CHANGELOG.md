@@ -13,6 +13,8 @@ All notable changes to this project are listed here. The format follows
   `mutants.out` report as an artifact. Config exclusions cover code that needs
   a live session or only prints to stderr, mutants that loop forever, and code
   compiled only for fuzzing.
+- A CI `fuzz` job builds the `fuzz/` targets with nightly and a pinned
+  `cargo-fuzz`, then runs each for 20 seconds (#131).
 - `Session::watch` passes on the event bus's unread counters as
   `WatchEvent::UnreadCounts { unread }`, keyed by the element id of each
   folder or label; the helper's `watch` prints them as `unread_counts` lines
