@@ -14,7 +14,7 @@ use std::{
 const DEFAULT_PREFIX: &str = "tuta-sdk";
 
 static FROM_ENV: LazyLock<bool> =
-    LazyLock::new(|| std::env::var_os("TUTA_SDK_DEBUG").is_some_and(|v| v == "1"));
+    LazyLock::new(|| asks_for_diagnostics(std::env::var_os("TUTA_SDK_DEBUG")));
 
 /// The prefix of an explicit [`enable`]; None until one.
 static ENABLED_AS: RwLock<Option<&'static str>> = RwLock::new(None);
@@ -120,9 +120,22 @@ fn byte_list_len(chars: &[char]) -> Option<usize> {
     (is_numbers && commas >= 3).then_some(end + 1)
 }
 
+/// Whether the value of `TUTA_SDK_DEBUG` turns diagnostics on: only `1` does.
+fn asks_for_diagnostics(value: Option<std::ffi::OsString>) -> bool {
+    value.is_some_and(|v| v == "1")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_value_one_asks_for_diagnostics() {
+        assert!(asks_for_diagnostics(Some("1".into())));
+        assert!(!asks_for_diagnostics(Some("0".into())));
+        assert!(!asks_for_diagnostics(Some("".into())));
+        assert!(!asks_for_diagnostics(None));
+    }
 
     #[test]
     fn addresses_ids_and_key_bytes_are_redacted() {

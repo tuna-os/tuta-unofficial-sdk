@@ -61,9 +61,14 @@ exclude_re = [
     # `from = at + 1` on line 364 is the loop increment; `* 1` and `/ 1`
     # never advance.
     'search\.rs:364:\d+: replace \+ with [-*/] in find_ignore_ascii_case',
-    # `i += 1` on lines 92 and 97 can become non-advancing `i *= 1`.
-    'diag\.rs:(92|97):\d+: replace \+= with \*= in redact',
-    # The draft-create service call sets this field at send.rs:723 inside
-    # `send`; this mutant's name does not match the existing `in send` exclusion.
-    'send\.rs:\d+:\d+: delete field session_key from struct ExtraServiceParams',
+    # `from = at + 1` then goes back to an earlier `<`: loops forever.
+    'search\.rs:359:\d+: replace \+ with \* in find_ignore_ascii_case',
+    # Compiled only with `--cfg fuzzing`, never in a test build.
+    'search\.rs:\d+:\d+: replace fuzz_html_text ',
+    # `i` stops advancing in each of these, so `redact` loops forever.
+    'diag\.rs:(86|92|97):\d+: replace \+= with \*= in redact',
+    'diag\.rs:92:\d+: replace \+= with -= in redact',
+    'diag\.rs:90:\d+: delete ! in redact',
+    'diag\.rs:96:\d+: replace < with (==|>) in redact',
+    'diag\.rs:\d+:\d+: replace byte_list_len -> Option<usize> with Some\(0\)',
 ]

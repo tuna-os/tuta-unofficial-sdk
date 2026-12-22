@@ -11,7 +11,8 @@ All notable changes to this project are listed here. The format follows
 - `.cargo/mutants.toml` and a gating CI `mutants` job run `cargo mutants` over
   the pure-logic modules of `tuta-unofficial-sdk` (#109). The job uploads the
   `mutants.out` report as an artifact. Config exclusions cover code that needs
-  a live session or only prints to stderr.
+  a live session or only prints to stderr, mutants that loop forever, and code
+  compiled only for fuzzing.
 - `Session::watch` passes on the event bus's unread counters as
   `WatchEvent::UnreadCounts { unread }`, keyed by the element id of each
   folder or label; the helper's `watch` prints them as `unread_counts` lines

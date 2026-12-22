@@ -522,6 +522,15 @@ pub(crate) fn aggregate_id(randomizer: &RandomizerFacade) -> Option<CustomId> {
     ))
 }
 
+/// The draft-create call's parameters: the new mail's session key, which
+/// encrypts the draft.
+fn draft_create_params(session_key: GenericAesKey) -> ExtraServiceParams {
+    ExtraServiceParams {
+        session_key: Some(session_key),
+        ..Default::default()
+    }
+}
+
 struct StagedAttachment<'a> {
     attachment: &'a OutgoingAttachment,
     session_key: GenericAesKey,
@@ -719,10 +728,7 @@ async fn send(
                 draftData: draft_data,
                 _errors: Default::default(),
             },
-            ExtraServiceParams {
-                session_key: Some(mail_session_key.clone()),
-                ..Default::default()
-            },
+            draft_create_params(mail_session_key.clone()),
         )
         .await
         .map_err(diag::fail(
@@ -915,6 +921,18 @@ fn only_staged_keys(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_draft_create_carries_the_mail_session_key() {
+        let randomizer = RandomizerFacade::from_core(rand_core::OsRng);
+        let key = GenericAesKey::Aes256(Aes256Key::generate(&randomizer));
+        assert!(draft_create_params(key.clone()).session_key == Some(key));
+    }
+
+    #[test]
+    fn the_body_cap_is_one_mebibyte() {
+        assert_eq!(MAX_BODY_BYTES, 1_048_576);
+    }
 
     #[test]
     fn a_send_passes_on_only_the_attachment_keys_it_made() {
