@@ -1028,11 +1028,18 @@ Cargo workspace's, read by the Gradle build.
 
 A merged security fix protects nobody until it is in a release. The daily
 run of `.github/workflows/advisories.yml` (job "security fixes waiting for a
-release") fails when a commit on `main` whose title starts with
-`fix(security)`, or starts with `fix` and names an advisory (`RUSTSEC-…`,
-`GHSA-…`, `CVE-…`), has waited more than 7 days in no `v*` tag. Title a
-security fix that way, or the check does not see it. A red run lists every
-such commit, so it says which fixes the next release must carry. The check
+release") fails when a security fix on `main` has waited more than 7 days in
+no `v*` tag. The check knows a security fix by any one of these:
+
+- its title starts with `fix(security)`, or starts with `fix` and names an
+  advisory (`RUSTSEC-…`, `GHSA-…`, `CVE-…`);
+- its commit message has the line `Security-Fix: yes`;
+- its pull request has the `security` label. The label also works when you
+  add it after the merge.
+
+Mark each security fix in one of these ways, or the check does not see it. A
+red run lists every such commit, so it says which fixes the next release must
+carry. The check
 does not run on pull requests; to check before a release, run the workflow
 by hand (Actions → advisories → Run workflow). The script it runs lives in
 `tuna-os/gtk-office-suite` (`tools/release`), pinned by commit in the

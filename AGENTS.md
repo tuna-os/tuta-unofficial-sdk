@@ -47,4 +47,7 @@ Dependency update policy and Renovate decisions: `docs/dependency-updates.md`.
 
 - Commits use Conventional Commits style (`fix(deps): ...`, `ci: ...`); PRs
   reference the issue number.
+- Mark each security fix so that the daily release check sees it: a title that
+  starts with `fix(security)`, or the line `Security-Fix: yes` in the commit
+  message, or the `security` label on the pull request.
 - Record user-visible changes in `CHANGELOG.md` (Keep a Changelog).

@@ -44,6 +44,10 @@ jobs:
     name: security fixes waiting for a release
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # To read which merged pull requests carry the `security` label.
+      pull-requests: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -59,16 +63,32 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: tuna-os/gtk-office-suite
-          ref: b0bff11b87e0166f70fcdc1d56ae620f90258675
+          ref: 525c562140b5896e6270fafd33f0fcbbe8aab9a4
           path: .release-check
           sparse-checkout: tools/release
           persist-credentials: false
 
       - name: Fail when a merged security fix has waited over 7 days for a release
-        # A fix counts when its title starts with `fix(security)`, or
-        # starts with `fix` and names an advisory (RUSTSEC-, GHSA-, CVE-).
-        # A waiver (`chore(deny): waive RUSTSEC-...`) changes no shipped
-        # code and does not count.
+        # A fix counts when one of these is true:
+        # - its title starts with `fix(security)`, or starts with `fix` and
+        #   names an advisory (RUSTSEC-, GHSA-, CVE-);
+        # - its commit message has the line `Security-Fix: yes`;
+        # - its pull request has the `security` label, which can be added
+        #   after the merge.
+        # The last two are for a fix whose title says neutrally what it
+        # changes. A waiver (`chore(deny): waive RUSTSEC-...`) changes no
+        # shipped code and does not count.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          labelled=$(gh pr list --repo "$GITHUB_REPOSITORY" --state merged \
+            --base main --label security --limit 1000 \
+            --json mergeCommit --jq '.[].mergeCommit.oid')
+          commits=()
+          for commit in $labelled; do
+            commits+=(--commit "$commit")
+          done
           python3 .release-check/tools/release/check_unreleased_security_fixes.py \
-            --subject '^fix(\(security\)|.*(RUSTSEC|GHSA|CVE)-)'
+            --subject '^fix(\(security\)|.*(RUSTSEC|GHSA|CVE)-)' \
+            "${commits[@]}"
