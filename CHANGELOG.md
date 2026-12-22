@@ -4,7 +4,7 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) (0.x: the API may still change).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-22
 
 ### Added
 
@@ -19,22 +19,6 @@ All notable changes to this project are listed here. The format follows
   `WatchEvent::UnreadCounts { unread }`, keyed by the element id of each
   folder or label; the helper's `watch` prints them as `unread_counts` lines
   (#101).
-
-### Fixed
-
-- `Session::sync`, `Session::message` and `Session::mark_read` keep the shared
-  error codes (`session_revoked`, `client_outdated`, `rate_limited`,
-  `timeout`, `transport_failed`) instead of collapsing them into
-  `request_failed`, and log the failing stage (#118).
-- Sending to recipients outside Tuta no longer fails with a 500 from
-  `SendDraftService`: the SDK patch `08-encrypt-default-values.patch` encrypts
-  values equal to their type's default (`false`, `0`, `""`) instead of
-  writing a bare `""` (tutabridge#147, #100).
-- A failed request now drops a kept session in `tuta_helper::respond`, not only in
-  `serve`, so any front end that keeps sessions gets the rule.
-
-### Added
-
 - `fuzz/`: standalone cargo-fuzz targets for `ImportMessage::parse` and the
   HTML body stripper (`html_text`), outside the workspace.
 - `MailHeader` now has `is_draft` (Kotlin `isDraft`), so a client can confirm a
@@ -53,6 +37,19 @@ All notable changes to this project are listed here. The format follows
 
 - Extended the `@Ignore`d Kotlin live test (`LiveTest`) to also cover
   `getMime`, `search`, and `cancelSignIn` (#7).
+
+### Fixed
+
+- `Session::sync`, `Session::message` and `Session::mark_read` keep the shared
+  error codes (`session_revoked`, `client_outdated`, `rate_limited`,
+  `timeout`, `transport_failed`) instead of collapsing them into
+  `request_failed`, and log the failing stage (#118).
+- Sending to recipients outside Tuta no longer fails with a 500 from
+  `SendDraftService`: the SDK patch `08-encrypt-default-values.patch` encrypts
+  values equal to their type's default (`false`, `0`, `""`) instead of
+  writing a bare `""` (tutabridge#147, #100).
+- A failed request now drops a kept session in `tuta_helper::respond`, not only in
+  `serve`, so any front end that keeps sessions gets the rule.
 
 ### Security
 
