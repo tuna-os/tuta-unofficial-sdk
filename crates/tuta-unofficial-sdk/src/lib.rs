@@ -50,6 +50,9 @@
 //! - Sending: [`Session::send`] and [`Session::send_within`]; drafts:
 //!   [`drafts::save`], [`drafts::delete`]; contact passwords:
 //!   [`contacts::passwords`], [`contacts::store_passwords`].
+//! - The address book as vCards: [`Session::contacts`],
+//!   [`Session::contact_changes`], [`Session::save_contact`],
+//!   [`Session::delete_contacts`].
 //! - Importing: [`Session::import`] with an [`ImportMessage`].
 //! - Push: [`Session::watch`], a [`futures_core::Stream`] of
 //!   [`WatchEvent`]s.
@@ -58,8 +61,11 @@
 //! `tuta-helper` binary in this repository reports the same codes over its
 //! JSON protocol.
 
+mod address_book;
+mod changelog;
 mod client;
 pub mod contacts;
+mod contentline;
 mod delivery;
 mod diag;
 pub mod drafts;
@@ -72,14 +78,21 @@ mod mailbox_ops;
 mod mime;
 pub mod search;
 mod send;
+#[cfg(test)]
+mod testserver;
 mod thread;
 mod transport;
+mod vcard;
 mod watch;
 
 /// The server rejects larger mail-mutation batches with Bad Request; both the
 /// SDK and the bridge extensions chunk at this size.
 pub const MAIL_BATCH_LIMIT: usize = 50;
 
+pub use address_book::{
+    ContactCard, ContactChanges, ContactCursor, ContactList, ContactRow, MAX_VCARD_BYTES,
+};
+pub use changelog::{Changes, LogPosition};
 pub use client::{
     Client, PendingSession, SavedSession, Session, SignInError, DEFAULT_CLIENT_NAME,
     KEPT_SESSION_LIFETIME, TUTA_URL,
@@ -99,6 +112,11 @@ pub use mailbox_ops::{
 pub use send::{OutgoingAttachment, Recipient, SendOutcome, SendRequest, MAX_BODY_BYTES};
 pub use thread::{Action, Thread};
 pub use watch::{Watch, WatchEvent};
+
+/// Entry points for the fuzz targets in `fuzz/` (built with `--cfg fuzzing`).
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub use vcard::check_untrusted as fuzz_vcard;
 
 /// Opt-in diagnostics on stderr: the stage an operation broke in and the
 /// SDK's error, redacted (no addresses, ids, tokens, keys or content).

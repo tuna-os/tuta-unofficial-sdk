@@ -67,14 +67,17 @@ impl Serialize for Id {
     }
 }
 
+/// Whether `value` can be one part of an id: it goes into request paths.
+pub(crate) fn is_id_part(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 pub(crate) fn tuple(value: &str) -> Result<IdTupleGenerated> {
     let (list, element) = value.split_once('/').ok_or(Error::InvalidId)?;
-    if [list, element].iter().any(|p| {
-        p.is_empty()
-            || !p
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    }) {
+    if ![list, element].into_iter().all(is_id_part) {
         return Err(Error::InvalidId);
     }
     Ok(IdTupleGenerated::new(

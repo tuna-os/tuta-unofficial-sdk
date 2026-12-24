@@ -15,6 +15,9 @@
 //!   the element part of the folder's or label's id (the part after the
 //!   `/` of a `MailChanged` folder). Counts are absolute, not deltas;
 //!   a folder missing from the map has not changed;
+//! - `ContactsChanged` and `CalendarChanged { calendar }`, only from
+//!   [`Session::watch_all`], when a contact or an event of a calendar was
+//!   added, removed or changed;
 //! - `Reconnect` after the bus dropped and came back. Missed batches are
 //!   replayed by the server, but a caller should resync anyway.
 //!
@@ -53,7 +56,7 @@ use tutasdk::{
     entities::{
         generated::{
             sys::User,
-            tutanota::{Mail, MailSet, MailSetEntry},
+            tutanota::{CalendarEvent, Contact, Mail, MailSet, MailSetEntry},
         },
         Entity,
     },
@@ -78,6 +81,10 @@ pub enum WatchEvent {
     /// Mail in `folder` arrived, left or changed; empty means "resync
     /// everything".
     MailChanged { folder: String },
+    /// The address book changed (only with [`Session::watch_all`]).
+    ContactsChanged,
+    /// Events of `calendar` changed (only with [`Session::watch_all`]).
+    CalendarChanged { calendar: String },
     /// Unread mails per folder or label (element id) whose count changed.
     UnreadCounts { unread: BTreeMap<String, i64> },
 }
@@ -113,6 +120,8 @@ fn type_id(type_ref: TypeRef) -> i64 {
 enum Change {
     Folders,
     Mail(String),
+    Contacts,
+    Calendar(String),
 }
 
 impl From<Change> for WatchEvent {
@@ -120,6 +129,8 @@ impl From<Change> for WatchEvent {
         match change {
             Change::Folders => WatchEvent::FoldersChanged,
             Change::Mail(folder) => WatchEvent::MailChanged { folder },
+            Change::Contacts => WatchEvent::ContactsChanged,
+            Change::Calendar(calendar) => WatchEvent::CalendarChanged { calendar },
         }
     }
 }
@@ -163,6 +174,23 @@ struct Types {
     mail: i64,
     mail_set: i64,
     entry: i64,
+    contact: i64,
+    event: i64,
+}
+
+/// What a batch changed in the address book and the calendars; a batch is of
+/// one group, and a calendar is one.
+fn groupware_changes(types: &Types, batch: &EntityUpdateBatch) -> BTreeSet<Change> {
+    batch
+        .updates
+        .iter()
+        .filter(|update| update.application == "tutanota")
+        .filter_map(|update| match update.type_id {
+            kind if kind == types.contact => Some(Change::Contacts),
+            kind if kind == types.event => Some(Change::Calendar(batch.group_id.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The changes one entity-update batch makes visible.
@@ -302,6 +330,17 @@ impl Session {
     /// are replayed only while one watch runs: a new watch starts from the
     /// present.
     pub async fn watch(&self) -> Result<Watch> {
+        self.watch_groups(false).await
+    }
+
+    /// [`Session::watch`], and also [`WatchEvent::ContactsChanged`] and
+    /// [`WatchEvent::CalendarChanged`], which say when to call
+    /// [`Session::contact_changes`] and [`Session::event_changes`].
+    pub async fn watch_all(&self) -> Result<Watch> {
+        self.watch_groups(true).await
+    }
+
+    async fn watch_groups(&self, with_groupware: bool) -> Result<Watch> {
         let sdk = self.sdk.clone();
         let folders = Folders::load(&sdk).await?;
         let model_version = |type_ref: TypeRef| {
@@ -324,7 +363,7 @@ impl Session {
             bus,
             self.saved.access_token().to_string(),
             self.saved.user_id().to_string(),
-            folders,
+            (folders, with_groupware),
             events_tx,
             stop_rx,
         ));
@@ -341,7 +380,7 @@ async fn run(
     bus: Arc<EventBusClient>,
     access_token: String,
     user_id: String,
-    mut folders: Folders,
+    (mut folders, with_groupware): (Folders, bool),
     events: mpsc::Sender<Result<WatchEvent>>,
     mut stop: watch::Receiver<bool>,
 ) {
@@ -349,6 +388,8 @@ async fn run(
         mail: type_id(Mail::type_ref()),
         mail_set: type_id(MailSet::type_ref()),
         entry: type_id(MailSetEntry::type_ref()),
+        contact: type_id(Contact::type_ref()),
+        event: type_id(CalendarEvent::type_ref()),
     };
     let mut state = bus.state();
     let last_batch_ids = bus.last_batch_ids();
@@ -394,7 +435,10 @@ async fn run(
             }
             message = rx.recv() => match message {
                 Some(EventBusMessage::EntityUpdate(batch)) => {
-                    let found = changes(&sdk, &mut folders, &types, &batch).await;
+                    let mut found = changes(&sdk, &mut folders, &types, &batch).await;
+                    if with_groupware {
+                        found.extend(groupware_changes(&types, &batch));
+                    }
                     let mut reader_gone = false;
                     for change in found {
                         if events.send(Ok(change.into())).await.is_err() {
@@ -466,6 +510,43 @@ mod tests {
         set.insert(Change::Mail("z/z".into()));
         set.insert(Change::Folders);
         assert_eq!(set.into_iter().next(), Some(Change::Folders));
+    }
+
+    #[test]
+    fn contact_and_calendar_updates_name_the_calendar() {
+        use tutabridge_tuta::event_bus::EntityUpdateEvent;
+        let types = Types {
+            mail: 97,
+            mail_set: 429,
+            entry: 1450,
+            contact: type_id(Contact::type_ref()),
+            event: type_id(CalendarEvent::type_ref()),
+        };
+        let update = |type_id| EntityUpdateEvent {
+            application: "tutanota".into(),
+            type_id,
+            instance_list_id: "list".into(),
+            instance_id: "id".into(),
+            operation: BusOp::Update,
+            instance: None,
+            blob_instance: None,
+        };
+        let batch = EntityUpdateBatch {
+            batch_id: "b".into(),
+            group_id: "group".into(),
+            updates: vec![update(types.event), update(types.contact), update(97)],
+        };
+        let events: Vec<_> = groupware_changes(&types, &batch)
+            .into_iter()
+            .map(|change| serde_json::to_value(WatchEvent::from(change)).unwrap())
+            .collect();
+        assert_eq!(
+            events,
+            [
+                serde_json::json!({"event": "contacts_changed"}),
+                serde_json::json!({"event": "calendar_changed", "calendar": "group"}),
+            ]
+        );
     }
 
     #[test]

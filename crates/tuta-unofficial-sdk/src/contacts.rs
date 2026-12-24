@@ -162,7 +162,7 @@ async fn load_contacts(sdk: &LoggedInSdk) -> Result<Vec<Contact>> {
 
 /// TS `fullNameToFirstAndLastName`, or `mailAddressToFirstAndLastName` when
 /// the recipient has no name: the first word, then the rest.
-fn first_and_last_name(name: &str, address: &str) -> (String, String) {
+pub(crate) fn first_and_last_name(name: &str, address: &str) -> (String, String) {
     let name = name.trim();
     if !name.is_empty() {
         return match name.split_once(' ') {
@@ -190,22 +190,20 @@ fn capitalized(word: &str) -> String {
     }
 }
 
-/// TS `createNewContact` with the password set, as `updateContacts` stores a
-/// new confidential external recipient.
-fn new_contact(address: &str, name: &str, password: &str) -> Contact {
-    let (first_name, last_name) = first_and_last_name(name, address);
+/// A contact with nothing in it.
+pub(crate) fn empty_contact() -> Contact {
     Contact {
         _id: None,
         _permissions: GeneratedId::min_id(),
         _format: 0,
         _ownerEncSessionKey: None,
-        firstName: first_name,
-        lastName: last_name,
+        firstName: String::new(),
+        lastName: String::new(),
         company: String::new(),
         role: String::new(),
         oldBirthdayDate: None,
         comment: String::new(),
-        presharedPassword: Some(password.to_string()),
+        presharedPassword: None,
         _ownerGroup: None,
         nickname: None,
         title: None,
@@ -218,13 +216,7 @@ fn new_contact(address: &str, name: &str, password: &str) -> Contact {
         department: None,
         _ownerKeyVersion: None,
         _kdfNonce: None,
-        mailAddresses: vec![ContactMailAddress {
-            _id: None,
-            r#type: CONTACT_ADDRESS_OTHER,
-            address: address.to_string(),
-            customTypeName: String::new(),
-            _errors: Default::default(),
-        }],
+        mailAddresses: Vec::new(),
         phoneNumbers: Vec::new(),
         addresses: Vec::new(),
         socialIds: Vec::new(),
@@ -236,6 +228,25 @@ fn new_contact(address: &str, name: &str, password: &str) -> Contact {
         messengerHandles: Vec::new(),
         pronouns: Vec::new(),
         _errors: Default::default(),
+    }
+}
+
+/// TS `createNewContact` with the password set, as `updateContacts` stores a
+/// new confidential external recipient.
+fn new_contact(address: &str, name: &str, password: &str) -> Contact {
+    let (first_name, last_name) = first_and_last_name(name, address);
+    Contact {
+        firstName: first_name,
+        lastName: last_name,
+        presharedPassword: Some(password.to_string()),
+        mailAddresses: vec![ContactMailAddress {
+            _id: None,
+            r#type: CONTACT_ADDRESS_OTHER,
+            address: address.to_string(),
+            customTypeName: String::new(),
+            _errors: Default::default(),
+        }],
+        ..empty_contact()
     }
 }
 

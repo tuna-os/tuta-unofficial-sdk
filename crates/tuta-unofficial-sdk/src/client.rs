@@ -142,6 +142,31 @@ impl Client {
         })
     }
 
+    /// A client over another transport, with the type models already stored:
+    /// what the offline tests use.
+    #[cfg(test)]
+    pub(crate) fn with_transport(
+        base_url: &str,
+        rest: Arc<dyn RestClient>,
+        models_name: &str,
+        models: Vec<u8>,
+    ) -> Self {
+        let files = MemoryFiles(Mutex::new(HashMap::from([(
+            models_name.to_string(),
+            models,
+        )])));
+        Client {
+            sdk: Sdk::new(
+                base_url.to_string(),
+                Arc::new(transport::Traced(rest)),
+                Arc::new(files),
+            ),
+            base_url: base_url.to_string(),
+            client_name: DEFAULT_CLIENT_NAME.to_string(),
+            kept: None,
+        }
+    }
+
     /// Keep the session last resumed: a later [`Client::resume`] of the same
     /// saved session reuses it instead of signing in again, which costs
     /// several round trips and the type model's download. For a client that
@@ -527,6 +552,16 @@ impl SavedSession {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_test(login: &str, user_id: &str, token: &str, key: Vec<u8>) -> Self {
+        SavedSession {
+            login: login.to_string(),
+            user_id: user_id.to_string(),
+            access_token: SecretString::from(token.to_string()),
+            encrypted_passphrase_key: SecretBox::new(Box::new(key)),
+        }
+    }
+
     fn from_credentials(c: Credentials) -> Self {
         SavedSession {
             login: c.login,
@@ -677,7 +712,7 @@ fn totp_code(code: &str) -> Option<u32> {
 // session id parsing, which lives behind a private function.
 const GENERATED_ID_BYTES: usize = 9;
 
-fn session_id_from_token(token: &str) -> Option<IdTupleCustom> {
+pub(crate) fn session_id_from_token(token: &str) -> Option<IdTupleCustom> {
     let bytes = URL_SAFE_NO_PAD.decode(token).ok()?;
     if bytes.len() < GENERATED_ID_BYTES {
         return None;

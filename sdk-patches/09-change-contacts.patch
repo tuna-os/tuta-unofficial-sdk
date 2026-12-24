@@ -1,0 +1,496 @@
+Change and delete contacts (tuta-unofficial-sdk)
+
+CryptoEntityClient::update_by_patch changes a stored list element with a
+PATCH of the attributes that differ, as the official client's
+EntityRestClient.update does: crypto_entity_client/patches.rs is a port of
+its PatchGenerator.computePatches (tutanota, GPL-3.0) for values and
+aggregations. Values are encrypted by the SDK's own EntityFacade with the
+instance's session key. ContactFacade::update_contact uses it, for contacts
+set_preshared_password would write to and that were decrypted completely.
+ContactFacade::contact_list_id names the user's contact list, and
+EntityClient::erase_list_elements deletes elements of a list like
+EntityRestClient.eraseMultiple (the SDK's own erase functions are not
+implemented). It adds no cryptography.
+
+diff --git a/tuta-sdk/rust/sdk/src/contacts/contact_facade.rs b/tuta-sdk/rust/sdk/src/contacts/contact_facade.rs
+index 6d18ce4..a20cf09 100644
+--- a/tuta-sdk/rust/sdk/src/contacts/contact_facade.rs
++++ b/tuta-sdk/rust/sdk/src/contacts/contact_facade.rs
+@@ -97,6 +97,32 @@ impl ContactFacade {
+ 		Ok(contacts)
+ 	}
+ 
++	/// The id of the list the user's contacts are in.
++	pub async fn contact_list_id(&self) -> Result<GeneratedId, ApiCallError> {
++		Ok(self.fetch_contact_lists().await?.contacts)
++	}
++
++	/// Changes the stored contact `original` to `modified`, sending only the
++	/// attributes that differ (see `CryptoEntityClient::update_by_patch`).
++	/// Refuses what `set_preshared_password` refuses, and a contact whose
++	/// attributes were not all decrypted: their defaults must not replace
++	/// what is stored. Returns whether anything differed.
++	pub async fn update_contact(
++		&self,
++		original: &Contact,
++		modified: Contact,
++	) -> Result<bool, ApiCallError> {
++		if !original._errors.is_empty() {
++			return Err(ApiCallError::internal(
++				"contact not completely decrypted".to_string(),
++			));
++		}
++		let (id, session_key) = self.writable_contact(original).await?;
++		self.crypto_entity_client
++			.update_by_patch(&id, original.clone(), modified, session_key)
++			.await
++	}
++
+ 	/// Stores `contact` as a new contact in the user's contact list, as TS
+ 	/// `EntityClient.setup(contactListId, contact)` does with the AES-CBC
+ 	/// scheme: a fresh session key, wrapped with the contact group's current
+@@ -178,6 +204,47 @@ impl ContactFacade {
+ 		contact: &Contact,
+ 		password: &str,
+ 	) -> Result<(), ApiCallError> {
++		let (id, session_key) = self.writable_contact(contact).await?;
++		let encrypted = session_key
++			.encrypt_data(
++				password.as_bytes(),
++				InitializationVector::generate(&self.randomizer_facade),
++			)
++			.map_err(|error| ApiCallError::internal_with_err(error, "contact password"))?;
++		let attribute_path = self
++			.type_model_provider
++			.resolve_client_type_ref(&Contact::type_ref())
++			.and_then(|model| {
++				model
++					.get_attribute_id_by_attribute_name("presharedPassword")
++					.ok()
++			})
++			.ok_or_else(|| ApiCallError::internal("no presharedPassword attribute".to_string()))?;
++		let patches = PatchList {
++			_id: Some(self.aggregate_id()),
++			patches: vec![Patch {
++				_id: Some(self.aggregate_id()),
++				patchOperation: PATCH_REPLACE,
++				attributePath: attribute_path,
++				value: Some(BASE64_STANDARD.encode(encrypted)),
++			}],
++		};
++		self.crypto_entity_client
++			.patch_instance::<Contact>(&id, patches)
++			.await
++	}
++
++	/// A PatchList is not encrypted, so nothing fills its aggregate ids in.
++	fn aggregate_id(&self) -> CustomId {
++		CustomId(BASE64_URL_SAFE_NO_PAD.encode(self.randomizer_facade.generate_random_array::<4>()))
++	}
++
++	/// The id and session key of a contact that may be written: one of the
++	/// user's own contact group, not encrypted with the AEAD scheme.
++	async fn writable_contact(
++		&self,
++		contact: &Contact,
++	) -> Result<(IdTupleGenerated, GenericAesKey), ApiCallError> {
+ 		if contact._kdfNonce.is_some() {
+ 			return Err(ApiCallError::internal(
+ 				"AEAD instance writes are not supported".to_string(),
+@@ -211,38 +278,7 @@ impl ContactFacade {
+ 		let session_key = owner_key
+ 			.decrypt_aes_key(owner_enc_session_key)
+ 			.map_err(|error| ApiCallError::internal_with_err(error, "contact session key"))?;
+-		let encrypted = session_key
+-			.encrypt_data(
+-				password.as_bytes(),
+-				InitializationVector::generate(&self.randomizer_facade),
+-			)
+-			.map_err(|error| ApiCallError::internal_with_err(error, "contact password"))?;
+-		let attribute_path = self
+-			.type_model_provider
+-			.resolve_client_type_ref(&Contact::type_ref())
+-			.and_then(|model| {
+-				model
+-					.get_attribute_id_by_attribute_name("presharedPassword")
+-					.ok()
+-			})
+-			.ok_or_else(|| ApiCallError::internal("no presharedPassword attribute".to_string()))?;
+-		let patches = PatchList {
+-			_id: Some(self.aggregate_id()),
+-			patches: vec![Patch {
+-				_id: Some(self.aggregate_id()),
+-				patchOperation: PATCH_REPLACE,
+-				attributePath: attribute_path,
+-				value: Some(BASE64_STANDARD.encode(encrypted)),
+-			}],
+-		};
+-		self.crypto_entity_client
+-			.patch_instance::<Contact>(id, patches)
+-			.await
+-	}
+-
+-	/// A PatchList is not encrypted, so nothing fills its aggregate ids in.
+-	fn aggregate_id(&self) -> CustomId {
+-		CustomId(BASE64_URL_SAFE_NO_PAD.encode(self.randomizer_facade.generate_random_array::<4>()))
++		Ok((id.clone(), session_key))
+ 	}
+ }
+ 
+diff --git a/tuta-sdk/rust/sdk/src/crypto_entity_client/patches.rs b/tuta-sdk/rust/sdk/src/crypto_entity_client/patches.rs
+new file mode 100644
+index 0000000..427878c
+--- /dev/null
++++ b/tuta-sdk/rust/sdk/src/crypto_entity_client/patches.rs
+@@ -0,0 +1,218 @@
++//! The patches that turn one instance into another, as TS
++//! `PatchGenerator.computePatches` makes them for the attribute kinds whose
++//! instances are written here: values and aggregations.
++
++use crate::element_value::{ElementValue, ParsedEntity};
++use crate::entities::entity_facade::ID_FIELD;
++use crate::entities::generated::sys::{Patch, PatchList};
++#[cfg_attr(test, mockall_double::double)]
++use crate::entity_client::EntityClient;
++use crate::json_element::JsonElement;
++use crate::metamodel::{AssociationType, Cardinality, TypeModel};
++use crate::{ApiCallError, CustomId, TypeRef};
++use base64::prelude::BASE64_URL_SAFE_NO_PAD;
++use base64::Engine;
++use crypto_primitives::randomizer_facade::RandomizerFacade;
++
++/// TS `PatchOperationType`.
++const ADD_ITEM: i64 = 0;
++const REMOVE_ITEM: i64 = 1;
++const REPLACE: i64 = 2;
++
++/// TS `IDENTITY_FIELDS`: never patched, whatever the model says.
++const IDENTITY_FIELDS: [&str; 6] = [
++	"_id",
++	"_ownerGroup",
++	"_ownerEncSessionKey",
++	"_ownerKeyVersion",
++	"_kdfNonce",
++	"_permissions",
++];
++
++fn random_id() -> Option<CustomId> {
++	// A PatchList is not encrypted, so nothing fills its aggregate ids in.
++	let randomizer = RandomizerFacade::from_core(rand_core::OsRng);
++	Some(CustomId(
++		BASE64_URL_SAFE_NO_PAD.encode(randomizer.generate_random_array::<4>()),
++	))
++}
++
++pub(super) fn list(patches: Vec<Patch>) -> PatchList {
++	PatchList {
++		_id: random_id(),
++		patches,
++	}
++}
++
++fn patch(attribute_path: String, operation: i64, value: Option<String>) -> Patch {
++	Patch {
++		_id: random_id(),
++		patchOperation: operation,
++		attributePath: attribute_path,
++		value,
++	}
++}
++
++fn json(value: &impl serde::Serialize) -> Result<Option<String>, ApiCallError> {
++	serde_json::to_string(value)
++		.map(Some)
++		.map_err(|_| ApiCallError::internal("serializing a patch value".to_owned()))
++}
++
++fn aggregates<'a>(entity: &'a ParsedEntity, id: &str) -> Vec<&'a ParsedEntity> {
++	match entity.get(id) {
++		Some(ElementValue::Array(items)) => items
++			.iter()
++			.filter_map(|item| match item {
++				ElementValue::Dict(fields) => Some(fields),
++				_ => None,
++			})
++			.collect(),
++		_ => Vec::new(),
++	}
++}
++
++fn aggregate_id<'a>(aggregate: &'a ParsedEntity, id_field: &str) -> Option<&'a str> {
++	match aggregate.get(id_field) {
++		Some(ElementValue::IdCustomId(id)) => Some(id.as_str()),
++		Some(ElementValue::String(id)) => Some(id),
++		_ => None,
++	}
++}
++
++/// `original` and `modified` are decrypted and compared; `encrypted` is
++/// `modified` with its ciphertext, which is what a patch carries.
++pub(super) fn compute(
++	entity_client: &EntityClient,
++	type_model: &TypeModel,
++	original: &ParsedEntity,
++	modified: &ParsedEntity,
++	encrypted: &ParsedEntity,
++) -> Result<Vec<Patch>, ApiCallError> {
++	let mut patches = Vec::new();
++	// The JSON form of the modified instance holds every value as it is sent.
++	let raw = entity_client.serialize_raw(&TypeRef::from(type_model), encrypted.clone())?;
++	for (&attribute, value) in &type_model.values {
++		if value.is_final || IDENTITY_FIELDS.contains(&value.name.as_str()) {
++			continue;
++		}
++		let id = String::from(attribute);
++		if original.get(&id) == modified.get(&id) {
++			continue;
++		}
++		let sent = match raw.get(&id) {
++			Some(JsonElement::String(text)) => Some(text.clone()),
++			Some(JsonElement::Null) | None => None,
++			Some(_) => {
++				return Err(ApiCallError::internal(format!(
++					"value {id} is not sent as a string"
++				)))
++			},
++		};
++		patches.push(patch(id, REPLACE, sent));
++	}
++	for (&attribute, association) in &type_model.associations {
++		let id = String::from(attribute);
++		if association.is_final || original.get(&id) == modified.get(&id) {
++			continue;
++		}
++		if association.association_type != AssociationType::Aggregation {
++			return Err(ApiCallError::internal(format!(
++				"changing the references of association {id} is not supported"
++			)));
++		}
++		let type_ref = TypeRef::new(
++			association.dependency.unwrap_or(type_model.app),
++			association.ref_type_id,
++		);
++		let model = entity_client.resolve_client_type_ref(&type_ref)?;
++		patches.extend(aggregation(
++			entity_client,
++			&id,
++			model,
++			association.cardinality == Cardinality::Any,
++			[original, modified, encrypted].map(|entity| aggregates(entity, &id)),
++		)?);
++	}
++	Ok(patches)
++}
++
++/// The patches of one aggregation. Items are the same item when their ids
++/// are; ids of `encrypted` are complete, those of new items in `modified`
++/// are not.
++fn aggregation(
++	entity_client: &EntityClient,
++	attribute: &str,
++	model: &TypeModel,
++	many: bool,
++	[original, modified, encrypted]: [Vec<&ParsedEntity>; 3],
++) -> Result<Vec<Patch>, ApiCallError> {
++	let id_field = model.get_attribute_id_by_attribute_name(ID_FIELD)?;
++	let id_of = |item: &ParsedEntity| aggregate_id(item, &id_field).map(str::to_owned);
++	let type_ref = TypeRef::from(model);
++	let raw_items = |items: &[&ParsedEntity]| {
++		items
++			.iter()
++			.map(|item| entity_client.serialize_raw(&type_ref, (*item).clone()))
++			.collect::<Result<Vec<_>, _>>()
++			.and_then(|items| json(&items))
++	};
++	let replaced = || -> Result<Vec<Patch>, ApiCallError> {
++		Ok(vec![patch(
++			attribute.to_owned(),
++			REPLACE,
++			raw_items(&encrypted)?,
++		)])
++	};
++	let position = |items: &[&ParsedEntity], wanted: &Option<String>| {
++		items.iter().position(|item| id_of(item) == *wanted)
++	};
++	let new_ids: Vec<Option<String>> = encrypted.iter().map(|item| id_of(item)).collect();
++	let common: Vec<(usize, usize)> = original
++		.iter()
++		.enumerate()
++		.filter_map(|(at, item)| Some((at, position(&encrypted, &id_of(item))?)))
++		.collect();
++	if (!many && original.is_empty() != modified.is_empty())
++		|| (!original.is_empty() && !modified.is_empty() && common.is_empty())
++	{
++		return replaced();
++	}
++	let mut patches = Vec::new();
++	for &(old, new) in &common {
++		let nested = compute(
++			entity_client,
++			model,
++			original[old],
++			modified[new],
++			encrypted[new],
++		)?;
++		let id = new_ids[new].clone().unwrap_or_default();
++		patches.extend(nested.into_iter().map(|item| Patch {
++			attributePath: format!("{attribute}/{id}/{}", item.attributePath),
++			..item
++		}));
++	}
++	let removed: Vec<String> = original
++		.iter()
++		.map(|item| id_of(item))
++		.filter(|id| !new_ids.contains(id))
++		.flatten()
++		.collect();
++	if !removed.is_empty() {
++		patches.push(patch(attribute.to_owned(), REMOVE_ITEM, json(&removed)?));
++	}
++	let added: Vec<&ParsedEntity> = encrypted
++		.iter()
++		.copied()
++		.filter(|item| position(&original, &id_of(item)).is_none())
++		.collect();
++	if !added.is_empty() {
++		patches.push(patch(attribute.to_owned(), ADD_ITEM, raw_items(&added)?));
++	}
++	// The same items in another order.
++	if patches.is_empty() {
++		return replaced();
++	}
++	Ok(patches)
++}
+diff --git a/tuta-sdk/rust/sdk/src/crypto_entity_client.rs b/tuta-sdk/rust/sdk/src/crypto_entity_client.rs
+index 18e645c..9be0d36 100644
+--- a/tuta-sdk/rust/sdk/src/crypto_entity_client.rs
++++ b/tuta-sdk/rust/sdk/src/crypto_entity_client.rs
+@@ -1,4 +1,5 @@
+ mod aead;
++mod patches;
+ 
+ use std::sync::Arc;
+ 
+@@ -204,6 +205,49 @@ impl CryptoEntityClient {
+ 			.await
+ 	}
+ 
++	/// Changes a stored list element from `original` to `modified` with a
++	/// PATCH of the differing, non-final attributes only, as TS
++	/// `EntityRestClient.update` does. Both are decrypted; ciphertext is made
++	/// with the instance's `session_key`. Returns whether anything differed:
++	/// nothing is sent when nothing did.
++	pub async fn update_by_patch<Instance: Entity + Serialize>(
++		&self,
++		id: &IdTupleGenerated,
++		original: Instance,
++		modified: Instance,
++		session_key: GenericAesKey,
++	) -> Result<bool, ApiCallError> {
++		let type_ref = Instance::type_ref();
++		let type_model = self.entity_client.resolve_client_type_ref(&type_ref)?;
++		let map = |instance: Instance| {
++			self.instance_mapper
++				.serialize_entity(instance)
++				.map_err(|e| ApiCallError::internal_with_err(e, "serializing for a patch"))
++		};
++		let (original, modified) = (map(original)?, map(modified)?);
++		if has_kdf_nonce(type_model, &original) || has_kdf_nonce(type_model, &modified) {
++			return Err(ApiCallError::internal(
++				"AEAD instance writes are not supported".into(),
++			));
++		}
++		let encrypted = self
++			.entity_facade
++			.encrypt_and_map(type_model, &modified, &session_key)?;
++		let patches = patches::compute(
++			&self.entity_client,
++			type_model,
++			&original,
++			&modified,
++			&encrypted,
++		)?;
++		if patches.is_empty() {
++			return Ok(false);
++		}
++		self.patch_instance::<Instance>(id, patches::list(patches))
++			.await?;
++		Ok(true)
++	}
++
+ 	pub async fn update_instance<Instance: Entity + Serialize>(
+ 		&self,
+ 		instance: Instance,
+diff --git a/tuta-sdk/rust/sdk/src/entity_client.rs b/tuta-sdk/rust/sdk/src/entity_client.rs
+index b91131a..4a06a62 100644
+--- a/tuta-sdk/rust/sdk/src/entity_client.rs
++++ b/tuta-sdk/rust/sdk/src/entity_client.rs
+@@ -456,6 +456,59 @@ impl EntityClient {
+ 		}
+ 	}
+ 
++	/// Serializes an entity to the JSON the server takes, with the client
++	/// type model.
++	pub fn serialize_raw(
++		&self,
++		type_ref: &TypeRef,
++		entity: ParsedEntity,
++	) -> Result<RawEntity, ApiCallError> {
++		Ok(self.json_serializer.serialize(type_ref, entity)?)
++	}
++
++	/// Deletes elements of one list in one request, as TS
++	/// `EntityRestClient.eraseMultiple` does.
++	pub async fn erase_list_elements(
++		&self,
++		type_ref: &TypeRef,
++		list_id: &GeneratedId,
++		element_ids: &[GeneratedId],
++	) -> Result<(), ApiCallError> {
++		if element_ids.is_empty() {
++			return Ok(());
++		}
++		let type_model = self.resolve_client_type_ref(type_ref)?;
++		let ids = element_ids
++			.iter()
++			.map(GeneratedId::as_str)
++			.collect::<Vec<_>>()
++			.join(",");
++		let url = format!(
++			"{}/rest/{}/{}/{}{}",
++			self.base_url,
++			type_ref.app,
++			type_model.name,
++			list_id,
++			encode_query_params([("ids", ids)])
++		);
++		let options = RestClientOptions {
++			body: None,
++			headers: self.auth_headers_provider.provide_headers(type_model.version),
++			suspension_behavior: Some(SuspensionBehavior::Suspend),
++		};
++		let response = self
++			.rest_client
++			.request_binary(url, HttpMethod::DELETE, options)
++			.await?;
++		self.ensure_latest_server_model(&response).await?;
++		match response.status {
++			200..=299 => Ok(()),
++			_ => Err(ApiCallError::ServerResponseError {
++				source: HttpError::from_http_response(response.status, &response.headers)?,
++			}),
++		}
++	}
++
+ 	/// Deletes an existing single entity/instance on the backend
+ 	#[allow(clippy::unused_async, unused)]
+ 	pub async fn erase_element(
+@@ -574,6 +627,8 @@ mockall::mock! {
+ 			entity: RawEntity,
+ 		) -> Vec<String>;
+ 		pub async fn update(&self, type_ref: &TypeRef, entity: ParsedEntity) -> Result<(), ApiCallError>;
++		pub fn serialize_raw(&self, type_ref: &TypeRef, entity: ParsedEntity) -> Result<RawEntity, ApiCallError>;
++		pub async fn erase_list_elements(&self, type_ref: &TypeRef, list_id: &GeneratedId, element_ids: &[GeneratedId]) -> Result<(), ApiCallError>;
+ 		pub async fn erase_element(&self, type_ref: &TypeRef, id: &GeneratedId) -> Result<(), ApiCallError>;
+ 		pub async fn erase_list_element<Id: IdTupleType>(&self, type_ref: &TypeRef, id: Id) -> Result<(), ApiCallError>;
+ 		async fn post_instance_changes( &self, parsed_entity: ParsedEntity, type_ref: &TypeRef, request_type: HttpMethod,
