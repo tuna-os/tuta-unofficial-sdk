@@ -34,6 +34,9 @@ serde_json = "1"
 # MIME parsing for `import`, the version and features the official desktop
 # importer (tutanota `src/app-kit/mimimi`) uses, so its conversion ports as is.
 mail-parser = { version = "0.10.2", features = ["full_encoding"] }
+# Calendar dates and time zones, as the SDK has them.
+time = "0.3.37"
+time-tz = { version = "2.0.0", features = ["db"] }
 # Session tokens, wrapped keys and recipient passwords.
 secrecy = "0.10"
 zeroize = "1"

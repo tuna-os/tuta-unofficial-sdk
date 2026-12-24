@@ -53,6 +53,8 @@
 //! - The address book as vCards: [`Session::contacts`],
 //!   [`Session::contact_changes`], [`Session::save_contact`],
 //!   [`Session::delete_contacts`].
+//! - Calendars as iCalendar, read-only: [`Session::calendars`],
+//!   [`Session::events`], [`Session::event_changes`].
 //! - Importing: [`Session::import`] with an [`ImportMessage`].
 //! - Push: [`Session::watch`], a [`futures_core::Stream`] of
 //!   [`WatchEvent`]s.
@@ -62,6 +64,7 @@
 //! JSON protocol.
 
 mod address_book;
+mod calendars;
 mod changelog;
 mod client;
 pub mod contacts;
@@ -70,6 +73,7 @@ mod delivery;
 mod diag;
 pub mod drafts;
 mod error;
+mod ical;
 mod ids;
 mod import;
 mod mail;
@@ -91,6 +95,10 @@ pub const MAIL_BATCH_LIMIT: usize = 50;
 
 pub use address_book::{
     ContactCard, ContactChanges, ContactCursor, ContactList, ContactRow, MAX_VCARD_BYTES,
+};
+pub use calendars::{
+    Calendar, CalendarChanges, CalendarEvents, CalendarId, CalendarKind, EventCursor, EventRange,
+    EventRow, MAX_EVENT_RANGE_MS,
 };
 pub use changelog::{Changes, LogPosition};
 pub use client::{
@@ -116,7 +124,7 @@ pub use watch::{Watch, WatchEvent};
 /// Entry points for the fuzz targets in `fuzz/` (built with `--cfg fuzzing`).
 #[cfg(fuzzing)]
 #[doc(hidden)]
-pub use vcard::check_untrusted as fuzz_vcard;
+pub use {ical::check_untrusted as fuzz_calendar_event, vcard::check_untrusted as fuzz_vcard};
 
 /// Opt-in diagnostics on stderr: the stage an operation broke in and the
 /// SDK's error, redacted (no addresses, ids, tokens, keys or content).
