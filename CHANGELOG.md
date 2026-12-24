@@ -4,6 +4,14 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) (0.x: the API may still change).
 
+## [Unreleased]
+
+### Fixed
+
+- A malformed reply from the server ends the operation with its error code.
+  Many made the SDK panic, which ended the helper without a reply, or raised
+  the panic in an app that uses the Android or JVM library.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added
