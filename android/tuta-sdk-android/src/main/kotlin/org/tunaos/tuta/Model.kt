@@ -285,6 +285,97 @@ data class ContactPassword(
         "ContactPassword(address=$address, external=$external, password=${if (password == null) "null" else "<redacted>"})"
 }
 
+/**
+ * One contact (README, "Contacts"). Tuta does not sign contacts, keeps no
+ * unencrypted name and no time of change, so the helper's `signature`,
+ * `server_name` and `modified_ms` are always null and left out here.
+ */
+@Serializable
+data class Contact(
+    val id: String,
+    val uid: String,
+    /** One vCard 4.0; null when nothing of the contact can be read. */
+    val vcard: String? = null,
+    /** Why (a part of) [vcard] is missing: `decryption_failed`, `content_invalid`, `contact_too_large`. */
+    val code: String? = null,
+) {
+    override fun toString(): String = "Contact(id=$id, code=$code)"
+}
+
+/** What changed in the address book or a calendar; [T] is the listing's row. */
+@Serializable
+data class Changes<T>(
+    /** The log cannot tell what changed: list again. */
+    val refresh: Boolean,
+    /** The log goes on: call again from the reply's event id. */
+    val more: Boolean,
+    val deleted: List<String>,
+    val updated: List<T>,
+)
+
+/** A part of the address book, or with [changes] what changed. */
+@Serializable
+data class ContactsPage(
+    val contacts: List<Contact>,
+    /** Pass as `cursor` for the next part; null at the end. */
+    @SerialName("next_cursor") val nextCursor: String? = null,
+    /** Pass as `since` next time; null on later parts, where the first part's stays the one to keep. */
+    @SerialName("event_id") val eventId: String? = null,
+    val changes: Changes<Contact>? = null,
+)
+
+/** Where a calendar's events come from. */
+@Serializable
+enum class CalendarKind {
+    @SerialName("personal") PERSONAL,
+
+    /** A copy of a calendar elsewhere. */
+    @SerialName("subscription") SUBSCRIPTION,
+}
+
+@Serializable
+data class Calendar(
+    val id: String,
+    /** Empty for a calendar nobody named. */
+    val name: String,
+    /** `#rrggbb`. */
+    val color: String,
+    val kind: CalendarKind = CalendarKind.PERSONAL,
+    /** The owner's address when the account owns it, else null. */
+    val owner: String? = null,
+    /** Whether Tuta's apps let this account change events; this library does not write them. */
+    @SerialName("can_write") val canWrite: Boolean = false,
+    /** Whether the account's keys open it. */
+    @SerialName("is_available") val isAvailable: Boolean = false,
+)
+
+/** One event, one series, or one changed occurrence of a series (README, "Calendars"). */
+@Serializable
+data class CalendarEvent(
+    val id: String,
+    /** The same for a series and its changed occurrences; null when the event cannot be read. */
+    val uid: String? = null,
+    /** For a changed occurrence, the original start it replaces, in epoch milliseconds. */
+    @SerialName("recurrence_ms") val recurrenceMs: Long? = null,
+    /** One VCALENDAR with one VEVENT; null when the event cannot be read. */
+    val ical: String? = null,
+    /** Why (a part of) [ical] is missing: `decryption_failed`, `content_invalid`, `event_too_large`. */
+    val code: String? = null,
+) {
+    override fun toString(): String = "CalendarEvent(id=$id, code=$code)"
+}
+
+/** A part of a calendar's events, or with [changes] what changed. */
+@Serializable
+data class CalendarEventsPage(
+    val calendar: String,
+    val events: List<CalendarEvent>,
+    @SerialName("next_cursor") val nextCursor: String? = null,
+    /** Pass as `since` for this calendar next time; null on later parts. */
+    @SerialName("event_id") val eventId: String? = null,
+    val changes: Changes<CalendarEvent>? = null,
+)
+
 /** `""` on the wire for "none". */
 internal object EmptyAsNull : KSerializer<String?> {
     override val descriptor: SerialDescriptor =

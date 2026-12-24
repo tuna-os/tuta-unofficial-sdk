@@ -285,12 +285,78 @@ class TutaClient private constructor(private val native: TutaFfi) : AutoCloseabl
     }
 
     /**
+     * The address book as vCards, about 200 contacts at a time ([cursor], a
+     * [ContactsPage.nextCursor]), or with [since] (an earlier
+     * [ContactsPage.eventId]) what changed. Not both.
+     */
+    suspend fun contactsSync(session: TutaSession, cursor: String? = null, since: String? = null): ContactsPage =
+        decode(ContactsPage.serializer()) {
+            call("contacts_sync", session) {
+                cursor?.let { put("cursor", it) }
+                since?.let { put("since", it) }
+            }
+        }
+
+    /**
+     * Create a contact, or change the contact [id]. Send back the vCard you
+     * were given with the changes in it: a standard property that is missing
+     * is removed. Returns the contact as Tuta keeps it.
+     */
+    suspend fun saveContact(session: TutaSession, vcard: String, id: String? = null): Contact =
+        decode(Contact.serializer()) {
+            call("contact_save", session) {
+                put("vcard", vcard)
+                id?.let { put("id", it) }
+            }.getValue("contact")
+        }
+
+    /** Delete up to 50 contacts for good. */
+    suspend fun deleteContacts(session: TutaSession, ids: List<String>): List<IdOutcome> =
+        outcomes(IdOutcome.serializer()) { call("contact_delete", session) { put("ids", strings(ids)) } }
+
+    /** The account's calendars, shared ones included. */
+    suspend fun calendars(session: TutaSession): List<Calendar> = decode(ListSerializer(Calendar.serializer())) {
+        call("calendars", session) {}.getValue("calendars")
+    }
+
+    /**
+     * The events of [calendar] that touch [startMs] until [endMs] (epoch
+     * milliseconds, at most 400 days), a part at a time ([cursor]). A series
+     * comes with every changed occurrence of it, also those outside the
+     * range.
+     */
+    suspend fun calendarEvents(
+        session: TutaSession,
+        calendar: String,
+        startMs: Long,
+        endMs: Long,
+        cursor: String? = null,
+    ): CalendarEventsPage = decode(CalendarEventsPage.serializer()) {
+        call("calendar_events", session) {
+            put("calendar", calendar)
+            put("start_ms", startMs)
+            put("end_ms", endMs)
+            cursor?.let { put("cursor", it) }
+        }
+    }
+
+    /** What changed in [calendar] since [since], an event id of [calendarEvents] for the same calendar. */
+    suspend fun calendarChanges(session: TutaSession, calendar: String, since: String): CalendarEventsPage =
+        decode(CalendarEventsPage.serializer()) {
+            call("calendar_events", session) {
+                put("calendar", calendar)
+                put("since", since)
+            }
+        }
+
+    /**
      * Tuta's push channel for [session]: [TutaWatchEvent]s until the flow is
      * cancelled. A watch that cannot go on fails the flow with its
      * [TutaException] (`session_revoked`, `client_outdated`,
-     * `transport_failed`, `watch_failed`).
+     * `transport_failed`, `watch_failed`). With [groupware] it reports
+     * changes to contacts and calendars too.
      */
-    fun watch(session: TutaSession): Flow<TutaWatchEvent> = callbackFlow {
+    fun watch(session: TutaSession, groupware: Boolean = false): Flow<TutaWatchEvent> = callbackFlow {
         val listener = object : WatchListener {
             override fun onLine(line: String): Boolean = try {
                 val reply = TutaJson.parseToJsonElement(line).jsonObject
@@ -311,7 +377,11 @@ class TutaClient private constructor(private val native: TutaFfi) : AutoCloseabl
                 channel.close()
             }
         }
-        val handle = native.watch(session.json, listener)
+        val handle = if (groupware) {
+            native.watchAll(session.json, listener)
+        } else {
+            native.watch(session.json, listener)
+        }
         awaitClose {
             handle.stop()
             handle.close()

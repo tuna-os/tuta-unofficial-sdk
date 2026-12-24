@@ -198,12 +198,15 @@ fn dropping_the_client_ends_its_watches() {
 
 #[test]
 fn watch_requests_wrap_the_session_object() {
-    let request = watch_request(Zeroizing::new(SESSION.into()));
+    let request = watch_request(Zeroizing::new(SESSION.into()), false);
     let request: Value = serde_json::from_slice(&request).unwrap();
     assert_eq!(request["op"], "watch");
     assert_eq!(request["version"], 1);
     assert_eq!(request["session"]["access_token"], "AAECAwQFBgcICQoLDA0ODw");
-    assert_eq!(&*watch_request(Zeroizing::new("{".into())), b"null");
+    assert_eq!(&*watch_request(Zeroizing::new("{".into()), false), b"null");
+    let request = watch_request(Zeroizing::new(SESSION.into()), true);
+    let request: Value = serde_json::from_slice(&request).unwrap();
+    assert_eq!(request["groupware"], true);
 }
 
 #[test]

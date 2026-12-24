@@ -3,7 +3,7 @@ package org.tunaos.tuta
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** One change Tuta's event bus reported (README, "Watch"). Names folders only, never content. */
+/** One change Tuta's event bus reported (README, "Watch"). Names folders and calendars only, never content. */
 sealed interface TutaWatchEvent {
     /** The bus connected for the first time. */
     data object Ready : TutaWatchEvent
@@ -20,6 +20,12 @@ sealed interface TutaWatchEvent {
      */
     data class MailChanged(val folder: String?) : TutaWatchEvent
 
+    /** The address book changed; only from a watch with `groupware`. */
+    data object ContactsChanged : TutaWatchEvent
+
+    /** Events of [calendar] changed; only from a watch with `groupware`. */
+    data class CalendarChanged(val calendar: String) : TutaWatchEvent
+
     companion object {
         /** The event a watch line names, or null for one this build does not know. */
         internal fun of(line: JsonObject): TutaWatchEvent? = when ((line["event"] as? JsonPrimitive)?.content) {
@@ -27,6 +33,8 @@ sealed interface TutaWatchEvent {
             "reconnect" -> Reconnect
             "folders_changed" -> FoldersChanged
             "mail_changed" -> MailChanged((line["folder"] as? JsonPrimitive)?.content?.ifEmpty { null })
+            "contacts_changed" -> ContactsChanged
+            "calendar_changed" -> CalendarChanged((line["calendar"] as? JsonPrimitive)?.content.orEmpty())
             else -> null
         }
     }

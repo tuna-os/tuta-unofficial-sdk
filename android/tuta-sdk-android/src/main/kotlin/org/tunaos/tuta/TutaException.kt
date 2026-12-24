@@ -60,6 +60,22 @@ enum class TutaErrorCode(val wire: String, internal val category: Category) {
 
     // Contacts and sessions.
     CONTACT_SAVE_FAILED("contact_save_failed", Category.CONTACTS),
+
+    /** The vCard is not one well-formed vCard, has neither a name nor an address, or is another contact's. */
+    INVALID_CONTACT("invalid_contact", Category.CONTACTS),
+    CONTACT_NOT_FOUND("contact_not_found", Category.CONTACTS),
+    CONTACT_TOO_LARGE("contact_too_large", Category.CONTACTS),
+
+    /** Only a row's code: see [CalendarEvent.code]. */
+    EVENT_TOO_LARGE("event_too_large", Category.CALENDARS),
+    CONTENT_INVALID("content_invalid", Category.CONTENT),
+
+    // Calendars.
+    CALENDAR_NOT_FOUND("calendar_not_found", Category.CALENDARS),
+
+    /** The account's keys do not open the calendar. */
+    CALENDAR_UNAVAILABLE("calendar_unavailable", Category.CALENDARS),
+    INVALID_RANGE("invalid_range", Category.CALENDARS),
     REVOKE_FAILED("revoke_failed", Category.SESSION),
 
     // Folders and labels.
@@ -98,7 +114,7 @@ enum class TutaErrorCode(val wire: String, internal val category: Category) {
     UNKNOWN("", Category.UNKNOWN),
     ;
 
-    internal enum class Category { SESSION, TRANSPORT, CONTENT, REQUEST, SEND, CONTACTS, FOLDERS, DELETE, DRAFTS, IMPORT, WATCH, UNKNOWN }
+    internal enum class Category { SESSION, TRANSPORT, CONTENT, REQUEST, SEND, CONTACTS, CALENDARS, FOLDERS, DELETE, DRAFTS, IMPORT, WATCH, UNKNOWN }
 
     companion object {
         private val byWire = entries.filter { it != UNKNOWN }.associateBy { it.wire }
@@ -143,8 +159,11 @@ sealed class TutaException(
     /** A send that failed, or ([TutaErrorCode.SEND_UNCERTAIN]) may have gone out. */
     class Send internal constructor(code: TutaErrorCode) : TutaException(code, code.wire)
 
-    /** A contact password that could not be stored. */
+    /** A contact, or a contact password, that is not there or could not be stored. */
     class Contacts internal constructor(code: TutaErrorCode) : TutaException(code, code.wire)
+
+    /** A calendar that is not there or cannot be read, or a bad range of time. */
+    class Calendars internal constructor(code: TutaErrorCode) : TutaException(code, code.wire)
 
     /** Folder and label management. */
     class Folders internal constructor(code: TutaErrorCode) : TutaException(code, code.wire)
@@ -179,6 +198,7 @@ sealed class TutaException(
                 TutaErrorCode.Category.REQUEST -> InvalidRequest(code)
                 TutaErrorCode.Category.SEND -> Send(code)
                 TutaErrorCode.Category.CONTACTS -> Contacts(code)
+                TutaErrorCode.Category.CALENDARS -> Calendars(code)
                 TutaErrorCode.Category.FOLDERS -> Folders(code)
                 TutaErrorCode.Category.DELETE -> Delete(code)
                 TutaErrorCode.Category.DRAFTS -> Drafts(code)

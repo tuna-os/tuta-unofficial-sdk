@@ -107,7 +107,27 @@ impl TutaFfi {
         session_json: String,
         listener: Box<dyn WatchListener>,
     ) -> Arc<WatchHandle> {
-        let request = watch_request(Zeroizing::new(session_json));
+        self.start_watch(session_json, false, listener)
+    }
+
+    /// [`TutaFfi::watch`], with changes to contacts and calendars too.
+    pub fn watch_all(
+        &self,
+        session_json: String,
+        listener: Box<dyn WatchListener>,
+    ) -> Arc<WatchHandle> {
+        self.start_watch(session_json, true, listener)
+    }
+}
+
+impl TutaFfi {
+    fn start_watch(
+        &self,
+        session_json: String,
+        groupware: bool,
+        listener: Box<dyn WatchListener>,
+    ) -> Arc<WatchHandle> {
+        let request = watch_request(Zeroizing::new(session_json), groupware);
         let client = Arc::clone(&self.client);
         let (stop, stopped) = oneshot::channel::<()>();
         self.runtime().spawn(async move {
@@ -220,11 +240,15 @@ pub fn protocol_version() -> u32 {
 
 /// The `watch` request for a session object. Anything that is not JSON
 /// yields a request the protocol refuses as `invalid_request`.
-fn watch_request(session_json: Zeroizing<String>) -> Zeroizing<Vec<u8>> {
+fn watch_request(session_json: Zeroizing<String>, groupware: bool) -> Zeroizing<Vec<u8>> {
     let Ok(session) = serde_json::from_str::<Value>(&session_json) else {
         return Zeroizing::new(b"null".to_vec());
     };
     let mut request = json!({"version": VERSION, "op": "watch", "session": session});
+    // Absent unless asked for: the request `watch` has always made.
+    if groupware {
+        request["groupware"] = json!(true);
+    }
     let bytes = Zeroizing::new(request.to_string().into_bytes());
     wipe(&mut request);
     bytes
