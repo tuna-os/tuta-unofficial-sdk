@@ -4,6 +4,29 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) (0.x: the API may still change).
 
+## [Unreleased]
+
+### Added
+
+- The address book as vCards (#135): `contacts_sync` lists the account's
+  contacts and then reports what changed from the event log; `contact_save`
+  creates one or changes it with a PATCH of only what differs;
+  `contact_delete`. In the library `Session::contacts`, `contact_changes`,
+  `save_contact` and `delete_contacts`. SDK patch `09-change-contacts.patch`.
+- Calendars as iCalendar, read-only (#135): `calendars`, and
+  `calendar_events` for a range of time, with series, their changed
+  occurrences and the user's reminders, and then for what changed. In the
+  library `Session::calendars`, `events` and `event_changes`.
+- `watch` with `"groupware": true` also reports `contacts_changed` and
+  `calendar_changed` (`Session::watch_all`). Without it nothing changes.
+- The Android library has all of these: `contactsSync`, `saveContact`,
+  `deleteContacts`, `calendars`, `calendarEvents`, `calendarChanges` and
+  `watch(session, groupware = true)`.
+- The error codes `invalid_contact`, `contact_not_found`,
+  `contact_too_large`, `event_too_large`, `content_invalid`,
+  `calendar_not_found`, `calendar_unavailable` and `invalid_range`.
+- Fuzz targets `vcard` and `calendar_event`.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

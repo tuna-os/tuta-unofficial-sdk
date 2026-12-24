@@ -6,6 +6,7 @@
 //! `tuta-ffi` serves the very same requests in process, so both front ends
 //! accept, check and answer exactly alike. Nothing here reads stdin, writes
 //! stdout or logs.
+mod groupware;
 mod protocol;
 pub mod serve;
 pub mod watch;

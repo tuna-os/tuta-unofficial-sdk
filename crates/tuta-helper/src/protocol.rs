@@ -2,6 +2,7 @@
 //! dispatch onto the library. Every check that needs no network runs before
 //! the session is resumed, in the order hylki-tuta made them.
 
+use crate::groupware::{self, CalendarEvents, Calendars, ContactDelete, ContactSave, ContactsSync};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use secrecy::SecretString;
 use serde::Deserialize;
@@ -87,6 +88,11 @@ pub(crate) enum Operation {
     StoreContactPasswords(StoreContactPasswords),
     DeleteDraft(DeleteDraft),
     Import(Import),
+    ContactsSync(ContactsSync),
+    ContactSave(ContactSave),
+    ContactDelete(ContactDelete),
+    Calendars(Calendars),
+    CalendarEvents(CalendarEvents),
     /// Streaming; served by `watch::serve` before `dispatch` (see `main`).
     Watch(Watch),
 }
@@ -296,6 +302,9 @@ pub(crate) struct Import {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Watch {
     pub(crate) session: SavedSession,
+    /// Report changes to contacts and calendars too.
+    #[serde(default)]
+    pub(crate) groupware: bool,
 }
 
 /// How the helper presents itself: the session name Tuta lists, and the
@@ -368,7 +377,7 @@ fn ids(values: &[String]) -> Result<Vec<Id>> {
 }
 
 /// A mutation batch: 1 to `MAIL_BATCH_LIMIT` ids, size checked first.
-fn batch(values: &[String]) -> Result<Vec<Id>> {
+pub(crate) fn batch(values: &[String]) -> Result<Vec<Id>> {
     if values.is_empty() || values.len() > MAIL_BATCH_LIMIT {
         return Err(Error::InvalidBatch);
     }
@@ -389,7 +398,7 @@ async fn messages(session: &Session, ids: &[String], wanted: &[Id]) -> Vec<Value
     out
 }
 
-fn value(result: impl serde::Serialize) -> Value {
+pub(crate) fn value(result: impl serde::Serialize) -> Value {
     serde_json::to_value(result).expect("protocol types serialize to JSON")
 }
 
@@ -505,7 +514,7 @@ async fn send_mail(client: &Client, request: SendMail, deadline: Instant) -> Res
     Ok(value(outcome))
 }
 
-async fn resume(client: &Client, saved: SavedSession) -> Result<Session> {
+pub(crate) async fn resume(client: &Client, saved: SavedSession) -> Result<Session> {
     client.resume(saved).await
 }
 
@@ -691,6 +700,11 @@ async fn run(client: &Client, operation: Operation) -> Result<Value> {
             let session = resume(client, r.session).await?;
             Ok(json!({"id": session.import(&folder, message).await?}))
         }
+        Operation::ContactsSync(r) => groupware::contacts_sync(client, r).await,
+        Operation::ContactSave(r) => groupware::contact_save(client, r).await,
+        Operation::ContactDelete(r) => groupware::contact_delete(client, r).await,
+        Operation::Calendars(r) => groupware::calendars(client, r).await,
+        Operation::CalendarEvents(r) => groupware::calendar_events(client, r).await,
         // A watch arrives here only without its newline or with stdin
         // already closed: there is nothing to stream to.
         Operation::Watch(_) => Err(Error::InvalidRequest),
@@ -896,7 +910,18 @@ mod tests {
             json!({"op": "empty_folder", "id": "t/t"}),
             json!({"op": "delete_draft", "id": "a/b"}),
             json!({"op": "import", "folder": "a/b", "mime_base64": ""}),
+            json!({"op": "contacts_sync"}),
+            json!({"op": "contacts_sync", "cursor": "a"}),
+            json!({"op": "contacts_sync", "since": "a/1"}),
+            json!({"op": "contact_save", "vcard": ""}),
+            json!({"op": "contact_save", "id": "a/b", "vcard": ""}),
+            json!({"op": "contact_delete", "ids": ["a/b"]}),
+            json!({"op": "calendars"}),
+            json!({"op": "calendar_events", "calendar": "a", "start_ms": 0, "end_ms": 1,
+                   "cursor": "s:a"}),
+            json!({"op": "calendar_events", "calendar": "a", "since": "a/1"}),
             json!({"op": "watch"}),
+            json!({"op": "watch", "groupware": true}),
         ];
         for mut request in requests {
             let fields = request.as_object_mut().unwrap();
@@ -1194,6 +1219,63 @@ mod tests {
             dispatch(&client, request(&empty), far).await.ok().unwrap(),
             json!({"recipients": []})
         );
+    }
+
+    #[tokio::test]
+    async fn contact_and_calendar_requests_are_checked_before_any_io() {
+        let far = Instant::now() + REQUEST_TIMEOUT;
+        let client = Identity::HELPER.client().unwrap();
+        for (op, fields, code) in [
+            (
+                "contacts_sync",
+                r#""cursor":"a","since":"a/1""#,
+                Error::InvalidRequest,
+            ),
+            ("contacts_sync", r#""cursor":"a/b""#, Error::InvalidPage),
+            ("contacts_sync", r#""since":"a""#, Error::InvalidId),
+            ("contact_save", r#""vcard":"x""#, Error::InvalidContact),
+            (
+                "contact_save",
+                r#""id":"nope","vcard":"x""#,
+                Error::InvalidId,
+            ),
+            ("contact_delete", r#""ids":[]"#, Error::InvalidBatch),
+            (
+                "calendar_events",
+                r#""calendar":"a/b","start_ms":0,"end_ms":1"#,
+                Error::InvalidId,
+            ),
+            (
+                "calendar_events",
+                r#""calendar":"a","start_ms":1,"end_ms":1"#,
+                Error::InvalidRange,
+            ),
+            (
+                "calendar_events",
+                r#""calendar":"a","start_ms":1"#,
+                Error::InvalidRequest,
+            ),
+            (
+                "calendar_events",
+                r#""calendar":"a","start_ms":0,"end_ms":1,"since":"a/1""#,
+                Error::InvalidRequest,
+            ),
+            (
+                "calendar_events",
+                r#""calendar":"a","since":"a/1","cursor":"s:""#,
+                Error::InvalidRequest,
+            ),
+            (
+                "calendar_events",
+                r#""calendar":"a","start_ms":0,"end_ms":1,"cursor":"x""#,
+                Error::InvalidPage,
+            ),
+        ] {
+            let body = format!(r#"{{"version":1,"op":"{op}",{SESSION},{fields}}}"#);
+            let operation = parse(&body).unwrap().operation;
+            let failure = dispatch(&client, operation, far).await.err();
+            assert_eq!(failure.map(|f| f.code), Some(code), "{op} {fields}");
+        }
     }
 
     const PENDING: &str = r#"{"login":"Ada@Tuta.com","user_id":"u",
