@@ -50,6 +50,8 @@ and Tuna Mail for Android, and may still change before 1.0.
   way Tuta's own apps keep them.
 - Import of a MIME message into a folder, as the official desktop importer
   does (Legend and Unlimited plans).
+- Contacts and calendars, a provisional read-only trial: one own contact and
+  one calendar event (`probe`).
 - Push: a stream of folder and mail changes from Tuta's event bus.
 - Android and the JVM: a Kotlin library (`org.tunaos.tuta:tuta-sdk-android`)
   with typed data classes, coroutines and fixed-code exceptions over the
@@ -63,7 +65,7 @@ release and commit [tutabridge](https://github.com/spartanz51/tutabridge)
 pins, with tutabridge's patches. This repository adds no cipher, key
 derivation or key exchange of its own: it composes the official client's
 service requests on top of the SDK, wraps symmetric keys only with the SDK's
-own AES functions, and exposes a few SDK internals through eight small
+own AES functions, and exposes a few SDK internals through nine small
 patches:
 
 - `01-recipient-key-data.patch` exposes
@@ -113,6 +115,9 @@ patches:
   decrypts a draft's confidential flag and method for external recipients,
   and `SendDraftService` returns 500 when they arrive as `""`. It adds no
   cryptography.
+- `09-quiet-event-title-log.patch` drops the event title from the line the
+  SDK's `CalendarFacade` logs while expanding a repeating event: it is
+  decrypted account data. It adds no cryptography.
 
 Secrets stay secrets: passwords, session tokens and wrapped keys are held in
 `secrecy`/`zeroize` types with no `Debug` form, never go in argv or the

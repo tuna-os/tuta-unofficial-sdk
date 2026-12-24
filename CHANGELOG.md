@@ -4,6 +4,20 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) (0.x: the API may still change).
 
+## [Unreleased]
+
+### Added
+
+- A provisional, read-only trial of contacts and calendars:
+  `probe::own_contact` and `probe::calendar_event` read one contact of the
+  user's own contact group and one calendar event, repeat rule included, with
+  the pinned SDK (#135). Not yet run against a real account.
+
+### Fixed
+
+- The SDK no longer logs a repeating event's title while expanding it
+  (`sdk-patches/09-quiet-event-title-log.patch`).
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

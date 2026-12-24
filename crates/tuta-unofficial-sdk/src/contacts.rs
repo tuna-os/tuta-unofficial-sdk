@@ -136,7 +136,7 @@ fn stored_password(contact: &Contact) -> Option<&str> {
         .filter(|password| !password.is_empty())
 }
 
-fn transport_or(error: &ApiCallError, code: Error) -> Error {
+pub(crate) fn transport_or(error: &ApiCallError, code: Error) -> Error {
     match error {
         ApiCallError::RestClient { .. } => Error::TransportFailed,
         _ => code,
@@ -145,7 +145,7 @@ fn transport_or(error: &ApiCallError, code: Error) -> Error {
 
 /// The user's contacts, keeping only those the contact group owns: a
 /// password is read from or written to no other.
-async fn load_contacts(sdk: &LoggedInSdk) -> Result<Vec<Contact>> {
+pub(crate) async fn load_contacts(sdk: &LoggedInSdk) -> Result<Vec<Contact>> {
     let contacts = sdk
         .contact_facade
         .load_all_user_contacts()
@@ -154,10 +154,13 @@ async fn load_contacts(sdk: &LoggedInSdk) -> Result<Vec<Contact>> {
             diag::failed("contact load", &error);
             transport_or(&error, Error::RequestFailed)
         })?;
-    Ok(contacts
-        .into_iter()
-        .filter(|contact| sdk.contact_facade.is_own_contact(contact))
-        .collect())
+    Ok(own_contacts(contacts, |contact| {
+        sdk.contact_facade.is_own_contact(contact)
+    }))
+}
+
+fn own_contacts(contacts: Vec<Contact>, is_own: impl Fn(&Contact) -> bool) -> Vec<Contact> {
+    contacts.into_iter().filter(|c| is_own(c)).collect()
 }
 
 /// TS `fullNameToFirstAndLastName`, or `mailAddressToFirstAndLastName` when
@@ -602,5 +605,14 @@ mod tests {
         );
         let many = vec!["a@b.c"; MAX_ADDRESSES + 1];
         assert_eq!(check_addresses(many.into_iter()), Err(Error::InvalidBatch));
+    }
+
+    #[test]
+    fn only_own_contacts_are_kept() {
+        let contacts =
+            ["own", "shared", "other"].map(|name| new_contact("ada@example.org", name, "secret"));
+        let kept = own_contacts(contacts.into(), |contact| contact.firstName == "own");
+        let names: Vec<&str> = kept.iter().map(|c| c.firstName.as_str()).collect();
+        assert_eq!(names, ["own"]);
     }
 }

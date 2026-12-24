@@ -50,6 +50,8 @@
 //! - Sending: [`Session::send`] and [`Session::send_within`]; drafts:
 //!   [`drafts::save`], [`drafts::delete`]; contact passwords:
 //!   [`contacts::passwords`], [`contacts::store_passwords`].
+//! - Contacts and calendars, a read-only trial: [`probe::own_contact`],
+//!   [`probe::calendar_event`].
 //! - Importing: [`Session::import`] with an [`ImportMessage`].
 //! - Push: [`Session::watch`], a [`futures_core::Stream`] of
 //!   [`WatchEvent`]s.
@@ -70,6 +72,7 @@ mod mail;
 mod mail_set_kind;
 mod mailbox_ops;
 mod mime;
+pub mod probe;
 pub mod search;
 mod send;
 mod thread;

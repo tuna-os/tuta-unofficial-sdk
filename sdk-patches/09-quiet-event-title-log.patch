@@ -1,0 +1,23 @@
+Keep event titles out of the log (Tuna)
+
+CalendarFacade::fetch_events_in_range logs every repeating event's summary,
+which is decrypted account data, at debug level, and on Android the SDK
+installs a logger itself. Only the event's index is kept.
+
+diff --git a/tuta-sdk/rust/sdk/src/date/calendar_facade.rs b/tuta-sdk/rust/sdk/src/date/calendar_facade.rs
+index 54dde9d..33e2912 100644
+--- a/tuta-sdk/rust/sdk/src/date/calendar_facade.rs
++++ b/tuta-sdk/rust/sdk/src/date/calendar_facade.rs
+@@ -263,11 +263,7 @@ impl CalendarFacade {
+ 			);
+ 
+ 			for (index, event) in event_with_repeat_rules.iter().enumerate() {
+-				log::debug!(
+-					"Initializing expansion of event {} - {}",
+-					index,
+-					event.summary
+-				);
++				log::debug!("Initializing expansion of event {}", index);
+ 				let repeat_rule = event.repeatRule.as_ref().unwrap();
+ 				let event_instances = match events_facade.calculate_event_occurrences(
+ 					event.startTime,
