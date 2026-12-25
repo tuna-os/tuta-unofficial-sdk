@@ -1,14 +1,17 @@
-//! Live tests against Tuta's servers, ignored by default. One run signs in
-//! once and sends one mail; everything it creates is deleted again and its
-//! session is closed.
+//! Live tests against Tuta's servers, ignored by default. Each signs in once
+//! and closes its session; run one at a time, by name, as a TOTP code may
+//! not be accepted twice. The mail test sends one mail and deletes what it
+//! created. The contacts and calendar test only reads, and needs one contact
+//! and one event (at most 200 days from today) in the account.
 //!
 //! ```sh
 //! TUTA_LIVE=1 TUTA_LIVE_EMAIL=... TUTA_LIVE_PASSWORD=... TUTA_LIVE_TOTP=... \
-//!     cargo test -p tuta-unofficial-sdk --test live -- --ignored --nocapture
+//!     cargo test -p tuta-unofficial-sdk --test live contacts_and_calendar -- --ignored --nocapture
+//!     cargo test -p tuta-unofficial-sdk --test live confidential_send -- --ignored --nocapture
 //! ```
 //!
 //! `TUTA_LIVE_TOTP` is only needed for an account with a second factor.
-//! Use a test account: the run reads the Inbox and sends to itself.
+//! Use a test account: the mail test reads the Inbox and sends to itself.
 
 use mail_parser::MessageParser;
 use secrecy::SecretString;
@@ -16,8 +19,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tuta_unofficial_sdk::{
     contacts::Passwords,
     drafts::{self, DraftRequest},
-    Client, FolderRole, Id, Outcome, OutgoingAttachment, Page, Recipient, SendRequest, Session,
-    Thread, WatchEvent,
+    Client, EventRange, FolderRole, Id, Outcome, OutgoingAttachment, Page, Recipient, SendRequest,
+    Session, Thread, WatchEvent,
 };
 
 type Check = Result<(), String>;
@@ -335,5 +338,75 @@ async fn login_sync_confidential_send_to_self_and_clean_up() {
     let revoked = session.revoke().await;
     outcome.unwrap();
     leftovers.unwrap();
+    revoked.expect("revoke");
+}
+
+/// One own contact and one calendar event, both read completely. Nothing of
+/// either is printed.
+async fn read_one_contact_and_event(session: &Session) -> Check {
+    let mut cursor = None;
+    loop {
+        let list = session
+            .contacts(cursor.as_ref())
+            .await
+            .map_err(fail("contacts"))?;
+        // A contact of another group, or one not decrypted, has a code.
+        if list.contacts.iter().any(|contact| {
+            contact.code.is_none()
+                && contact
+                    .vcard
+                    .as_ref()
+                    .is_some_and(|card| card.starts_with("BEGIN:VCARD"))
+        }) {
+            break;
+        }
+        cursor = Some(list.next_cursor.ok_or("no readable own contact")?);
+    }
+
+    const HALF_RANGE_MS: i64 = 200 * 24 * 60 * 60 * 1000;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let now = i64::try_from(now).map_err(fail("clock"))?;
+    let range = EventRange::new(now - HALF_RANGE_MS, now + HALF_RANGE_MS).map_err(fail("range"))?;
+    let calendars = session.calendars().await.map_err(fail("calendars"))?;
+    for calendar in calendars.iter().filter(|calendar| calendar.is_available) {
+        let mut cursor = None;
+        loop {
+            let part = session
+                .events(&calendar.id, range, cursor.as_ref())
+                .await
+                .map_err(fail("events"))?;
+            if part.events.iter().any(|event| {
+                event.code.is_none()
+                    && event
+                        .ical
+                        .as_ref()
+                        .is_some_and(|ical| ical.starts_with("BEGIN:VCALENDAR"))
+            }) {
+                return Ok(());
+            }
+            let Some(next) = part.next_cursor else { break };
+            cursor = Some(next);
+        }
+    }
+    Err("no readable calendar event".into())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "talks to Tuta's servers: set TUTA_LIVE=1 and the TUTA_LIVE_* credentials"]
+async fn login_and_read_contacts_and_calendar() {
+    let Some(live) = live() else { return };
+    let client = Client::new()
+        .unwrap()
+        .client_name("tuta-unofficial-sdk live test");
+    let session = client
+        .login(&live.email, &live.password, live.totp.as_deref())
+        .await
+        .expect("login");
+    let outcome = read_one_contact_and_event(&session).await;
+    let revoked = session.revoke().await;
+    outcome.unwrap();
     revoked.expect("revoke");
 }
