@@ -1,12 +1,14 @@
 //! Live tests against Tuta's servers, ignored by default. Each signs in once
-//! and closes its session; run one at a time, by name, as a TOTP code may
-//! not be accepted twice. The mail test sends one mail and deletes what it
-//! created. The contacts and calendar test only reads, and needs one contact
-//! and one event (at most 200 days from today) in the account.
+//! and closes its session. Run them one at a time, by name: a TOTP code is
+//! good for one sign-in, so take a fresh one for each command. The mail test
+//! sends one mail and deletes what it created. The contacts and calendar test
+//! only reads, and needs one own contact and one calendar event (at most 200
+//! days before or after today) in the account.
 //!
 //! ```sh
 //! TUTA_LIVE=1 TUTA_LIVE_EMAIL=... TUTA_LIVE_PASSWORD=... TUTA_LIVE_TOTP=... \
 //!     cargo test -p tuta-unofficial-sdk --test live contacts_and_calendar -- --ignored --nocapture
+//! TUTA_LIVE=1 TUTA_LIVE_EMAIL=... TUTA_LIVE_PASSWORD=... TUTA_LIVE_TOTP=... \
 //!     cargo test -p tuta-unofficial-sdk --test live confidential_send -- --ignored --nocapture
 //! ```
 //!

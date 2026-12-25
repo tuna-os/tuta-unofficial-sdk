@@ -1113,38 +1113,48 @@ TUTA_EMAIL=ada@tuta.com cargo run --example read_mail   # password on stdin
 
 ### Live tests
 
-The unit tests never touch the network. Three live tests, ignored by default
+The unit tests never touch the network. Four live tests, ignored by default
 and gated on `TUTA_LIVE=1`, run against Tuta's servers with a test account's
 `TUTA_LIVE_EMAIL`, `TUTA_LIVE_PASSWORD` and, when it has a second factor,
 `TUTA_LIVE_TOTP`:
 
 ```sh
 TUTA_LIVE=1 TUTA_LIVE_EMAIL=... TUTA_LIVE_PASSWORD=... TUTA_LIVE_TOTP=... \
-    cargo test -p tuta-unofficial-sdk --test live -- --ignored
+    cargo test -p tuta-unofficial-sdk --test live confidential_send -- --ignored
+TUTA_LIVE=1 TUTA_LIVE_EMAIL=... TUTA_LIVE_PASSWORD=... TUTA_LIVE_TOTP=... \
+    cargo test -p tuta-unofficial-sdk --test live contacts_and_calendar -- --ignored
 TUTA_LIVE=1 ... cargo test -p tuta-helper --test live -- --ignored
 # android/tuta-sdk-jvm/.../LiveTest.kt: remove its @Ignore locally, then
 cd android && TUTA_LIVE=1 ... ./gradlew --no-daemon --no-configuration-cache \
     :tuta-sdk-jvm:test --tests '*LiveTest*'
 ```
 
-The library's signs in once, lists folders and labels, resumes the saved
-session, saves, updates and discards a draft, watches the event bus, sends
-one confidential mail with an attachment to the account itself, reads the
-received copy back (body, attachment, MIME), marks it read, and deletes both
-copies for good before closing its session. The helper's signs in once
-through the binary, syncs, reads the newest mail through the `hylki-tuta`
-name and lists labels, then revokes the session; it sends nothing. The
-Kotlin one, when `TUTA_LIVE_TOTP` is set, first starts a sign-in without a
-code and cancels the pending second-factor session (`cancelSignIn`), then
-signs in once through `TutaClient`, restores the session from its JSON,
-syncs the Inbox, reads the newest mail and exports its MIME (`getMime`),
-runs a bounded search (`search`), lists labels, waits for the watch's
-`Ready`, then revokes the session and sees it refused; it sends nothing. A
-TOTP code is good for one sign-in: take a fresh one for each.
+Run the library's two tests one at a time, by name, as above: without a name
+both run at once and use the same TOTP code. A TOTP code is good for one
+sign-in: take a fresh one for each command.
 
-Live run status: the Kotlin live test and the arm64 on-device check (load
-`libtuta_ffi`, sign in with TOTP, list folders, read one mail) have not been
-run yet and are tracked in #7.
+The library's mail test signs in once, lists folders and labels, resumes the
+saved session, saves, updates and discards a draft, watches the event bus,
+sends one confidential mail with an attachment to the account itself, reads
+the received copy back (body, attachment, MIME), marks it read, and deletes
+both copies for good before closing its session. The library's contacts and
+calendar test signs in once, reads until it has one of the account's own
+contacts and one calendar event, then closes its session; it writes and
+prints no contact or event. It fails unless the account has such a contact
+and an event at most 200 days before or after today. The helper's signs in
+once through the binary, syncs, reads the newest mail through the
+`hylki-tuta` name and lists labels, then revokes the session; it sends
+nothing. The Kotlin one, when `TUTA_LIVE_TOTP` is set, first starts a sign-in
+without a code and cancels the pending second-factor session
+(`cancelSignIn`), then signs in once through `TutaClient`, restores the
+session from its JSON, syncs the Inbox, reads the newest mail and exports its
+MIME (`getMime`), runs a bounded search (`search`), lists labels, waits for
+the watch's `Ready`, then revokes the session and sees it refused; it sends
+nothing.
+
+Live run status: the library's contacts and calendar test, the Kotlin live
+test and the arm64 on-device check (load `libtuta_ffi`, sign in with TOTP,
+list folders, read one mail) have not been run yet and are tracked in #7.
 
 ## Packaging
 
