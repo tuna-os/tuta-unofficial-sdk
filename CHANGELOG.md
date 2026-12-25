@@ -27,6 +27,12 @@ All notable changes to this project are listed here. The format follows
   `calendar_not_found`, `calendar_unavailable` and `invalid_range`.
 - Fuzz targets `vcard` and `calendar_event`.
 
+### Fixed
+
+- Drafts carry names and body as the official client writes them, now that
+  default values are encrypted: an empty name stays empty instead of becoming
+  the address, and the body travels only compressed.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added
