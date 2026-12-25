@@ -27,6 +27,12 @@ All notable changes to this project are listed here. The format follows
   `calendar_not_found`, `calendar_unavailable` and `invalid_range`.
 - Fuzz targets `vcard` and `calendar_event`.
 
+### Fixed
+
+- A malformed reply from the server ends the operation with its error code.
+  Many made the SDK panic, which ended the helper without a reply, or raised
+  the panic in an app that uses the Android or JVM library.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

@@ -1,0 +1,1229 @@
+Report malformed replies as errors (Tuna Mail)
+
+The entity client, the JSON and instance mappers, the key loader and the
+crypto facades unwrapped or asserted what the server sent: a missing body,
+JSON of another shape, a number that does not fit, an id that is not one, a
+negative key version, a key of another length. Such a reply ended the
+process. They return the error their callers already handle: an
+ApiCallError, or the crypto facades' own error types. A version newer than
+the current group key is an error before the former keys are loaded, and
+load_all stops when a page ends where an earlier one did. update_instance
+reports a refused write like create_instance does. No cryptography changes:
+aes.rs only checks a length before it decrypts blocks.
+
+diff --git a/tuta-sdk/rust/crypto-primitives/src/aes.rs b/tuta-sdk/rust/crypto-primitives/src/aes.rs
+--- a/tuta-sdk/rust/crypto-primitives/src/aes.rs
++++ b/tuta-sdk/rust/crypto-primitives/src/aes.rs
+@@ -304,7 +304,7 @@ pub fn aes_128_decrypt_no_padding_fixed_iv(
+ 	}
+ 
+ 	let mut decryptor = cbc::Decryptor::<aes::Aes128>::new(&key.0.into(), &FIXED_IV.into());
+-	let plaintext_data = decrypt_unpadded_vec_mut(&mut decryptor, encrypted_bytes);
++	let plaintext_data = decrypt_unpadded_vec_mut(&mut decryptor, encrypted_bytes)?;
+ 
+ 	Ok(plaintext_data)
+ }
+@@ -464,7 +464,10 @@ fn aes_encrypt<Key: AesKey>(
+ fn decrypt_unpadded_vec_mut<C: BlockCipher + BlockDecrypt>(
+ 	decryptor: &mut cbc::Decryptor<C>,
+ 	buf: &[u8],
+-) -> Vec<u8> {
++) -> Result<Vec<u8>, AesDecryptError> {
++	if buf.len() % C::block_size() != 0 {
++		return Err(AesDecryptError::InvalidDataSizeError);
++	}
+ 	let mut output_buffer = vec![0; buf.len()];
+ 	for (chunk, output) in buf
+ 		.chunks(C::block_size())
+@@ -472,7 +475,7 @@ fn decrypt_unpadded_vec_mut<C: BlockCipher + BlockDecrypt>(
+ 	{
+ 		decryptor.decrypt_block_b2b_mut(chunk.into(), output.into());
+ 	}
+-	output_buffer
++	Ok(output_buffer)
+ }
+ 
+ /// The initialisation vector used when encrypting keys
+@@ -584,7 +587,7 @@ fn aes_decrypt<Key: AesKey>(
+ 		cbc::Decryptor::<Key::AesKeyType>::new_from_slices(key.get_bytes(), iv_bytes).unwrap();
+ 	let plaintext_data = match padding_mode {
+ 		// Unpadded encrypted texts do not include the IV
+-		PaddingMode::NoPadding => decrypt_unpadded_vec_mut(&mut decryptor, encrypted_bytes),
++		PaddingMode::NoPadding => decrypt_unpadded_vec_mut(&mut decryptor, encrypted_bytes)?,
+ 		PaddingMode::WithPadding => decryptor.decrypt_padded_vec_mut::<Pkcs7>(encrypted_bytes)?,
+ 	};
+ 
+diff --git a/tuta-sdk/rust/sdk/src/blobs/blob_facade.rs b/tuta-sdk/rust/sdk/src/blobs/blob_facade.rs
+--- a/tuta-sdk/rust/sdk/src/blobs/blob_facade.rs
++++ b/tuta-sdk/rust/sdk/src/blobs/blob_facade.rs
+@@ -23,6 +23,7 @@ use crate::tutanota_constants::{
+ 	ArchiveDataType, MAX_BLOB_SERVICE_BYTES, MAX_UNENCRYPTED_BLOB_SIZE_BYTES,
+ };
+ use crate::type_model_provider::TypeModelProvider;
++use crate::util::malformed_response;
+ use crate::GeneratedId;
+ use crate::{crypto, ApiCallError, HeadersProvider};
+ use base64::Engine;
+@@ -268,7 +269,7 @@ impl BlobFacade {
+ 		&self,
+ 		body: Option<Vec<u8>>,
+ 	) -> Result<Vec<BlobReferenceTokenWrapper>, ApiCallError> {
+-		let response_bytes = body.expect("no body");
++		let response_bytes = body.ok_or_else(|| malformed_response("no body"))?;
+ 		let response_entity = serde_json::from_slice::<RawEntity>(response_bytes.as_slice())
+ 			.map_err(|e| ApiCallError::internal_with_err(e, "Failed to serialize instance"))?;
+ 		let output_type_ref = &BlobPostOut::type_ref();
+@@ -437,7 +438,7 @@ impl BlobFacade {
+ 		&self,
+ 		body: Option<Vec<u8>>,
+ 	) -> Result<BlobReferenceTokenWrapper, ApiCallError> {
+-		let response_bytes = body.expect("no body");
++		let response_bytes = body.ok_or_else(|| malformed_response("no body"))?;
+ 		let response_entity = serde_json::from_slice::<RawEntity>(response_bytes.as_slice())
+ 			.map_err(|e| ApiCallError::internal_with_err(e, "Failed to serialize instance"))?;
+ 		let output_type_ref = &BlobPostOut::type_ref();
+@@ -458,7 +459,7 @@ impl BlobFacade {
+ 			_id: None,
+ 			blobReferenceToken: blob_post_out
+ 				.blobReferenceToken
+-				.expect("missing blob reference token for blob post single"),
++				.ok_or_else(|| malformed_response("no blob reference token"))?,
+ 		})
+ 	}
+ 
+diff --git a/tuta-sdk/rust/sdk/src/contacts/contact_facade.rs b/tuta-sdk/rust/sdk/src/contacts/contact_facade.rs
+--- a/tuta-sdk/rust/sdk/src/contacts/contact_facade.rs
++++ b/tuta-sdk/rust/sdk/src/contacts/contact_facade.rs
+@@ -9,7 +9,7 @@ use crate::key_loader_facade::KeyLoaderFacade;
+ use crate::type_model_provider::TypeModelProvider;
+ #[cfg_attr(test, mockall_double::double)]
+ use crate::user_facade::UserFacade;
+-use crate::util::{convert_version_to_i64, convert_version_to_u64};
++use crate::util::{convert_version_to_i64, parse_key_version};
+ use crate::{entities::generated::tutanota::Contact, GeneratedId};
+ use crate::{ApiCallError, Arc, CustomId, IdTupleCustom, IdTupleGenerated, ListLoadDirection};
+ use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
+@@ -203,7 +203,7 @@ impl ContactFacade {
+ 			.key_loader_facade
+ 			.load_sym_group_key(
+ 				owner_group,
+-				convert_version_to_u64(contact._ownerKeyVersion.unwrap_or(0)),
++				parse_key_version(contact._ownerKeyVersion.unwrap_or(0))?,
+ 				None,
+ 			)
+ 			.await
+diff --git a/tuta-sdk/rust/sdk/src/crypto/asymmetric_crypto_facade.rs b/tuta-sdk/rust/sdk/src/crypto/asymmetric_crypto_facade.rs
+--- a/tuta-sdk/rust/sdk/src/crypto/asymmetric_crypto_facade.rs
++++ b/tuta-sdk/rust/sdk/src/crypto/asymmetric_crypto_facade.rs
+@@ -20,7 +20,7 @@ use crate::services::ExtraServiceParams;
+ use crate::tutanota_constants::CryptoProtocolVersion;
+ use crate::tutanota_constants::EncryptionAuthStatus;
+ use crate::tutanota_constants::{PublicKeyIdentifierType, SYSTEM_GROUP_MAIL_ADDRESS};
+-use crate::util::{convert_version_to_i64, convert_version_to_u64};
++use crate::util::{convert_version_to_i64, malformed_response, parse_key_version};
+ use crate::ApiCallError;
+ use crate::GeneratedId;
+ use crypto_primitives::aes::Aes256Key;
+@@ -196,7 +196,8 @@ impl AsymmetricCryptoFacade {
+ 		sender_identifier: PublicKeyIdentifier,
+ 	) -> Result<DecapsulatedAesKey, AsymmetricCryptoError> {
+ 		let crypto_protocol_version =
+-			CryptoProtocolVersion::try_from(pub_enc_key_data.protocolVersion).unwrap();
++			CryptoProtocolVersion::try_from(pub_enc_key_data.protocolVersion)
++				.map_err(|_| malformed_response("crypto protocol version"))?;
+ 		let decapsulated_aes_key = Self::decrypt_sym_key_with_key_pair(
+ 			recipient_key_pair,
+ 			&crypto_protocol_version,
+@@ -206,13 +207,16 @@ impl AsymmetricCryptoFacade {
+ 			let sender_identity_pub_key_from_tuta_crypt_message = decapsulated_aes_key
+ 				.sender_identity_pub_key
+ 				.as_ref()
+-				.unwrap();
++				.ok_or_else(|| malformed_response("no sender key"))?;
++			let sender_key_version = pub_enc_key_data
++				.senderKeyVersion
++				.ok_or_else(|| malformed_response("no sender key version"))?;
+ 			let encryption_auth_status = self
+ 				.authenticate_sender(
+ 					sender_identifier,
+ 					Versioned {
+ 						object: sender_identity_pub_key_from_tuta_crypt_message,
+-						version: convert_version_to_u64(pub_enc_key_data.senderKeyVersion.unwrap()),
++						version: parse_key_version(sender_key_version)?,
+ 					},
+ 				)
+ 				.await?;
+diff --git a/tuta-sdk/rust/sdk/src/crypto/crypto_facade.rs b/tuta-sdk/rust/sdk/src/crypto/crypto_facade.rs
+--- a/tuta-sdk/rust/sdk/src/crypto/crypto_facade.rs
++++ b/tuta-sdk/rust/sdk/src/crypto/crypto_facade.rs
+@@ -22,7 +22,8 @@ use crate::metamodel::TypeModel;
+ use crate::tutanota_constants::{CryptoProtocolVersion, PermissionType};
+ #[cfg_attr(test, mockall_double::double)]
+ use crate::user_facade::UserFacade;
+-use crate::util::convert_version_to_u64;
++use crate::util::parse_key_version;
++use crate::ApiCallError;
+ use crate::IdTupleGenerated;
+ use crate::{GeneratedId, ListLoadDirection};
+ use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+@@ -353,7 +354,8 @@ impl CryptoFacade {
+ 			self.asymmetric_crypto_facade
+ 				.load_key_pair_and_decrypt_sym_key(
+ 					key_group,
+-					convert_version_to_u64(bucket_key.recipientKeyVersion),
++					parse_key_version(bucket_key.recipientKeyVersion)
++						.map_err(|e| DecryptBucketError::Resolution(e.into()))?,
+ 					&protocol_version,
+ 					pub_enc_bucket_key,
+ 				)
+@@ -555,7 +557,8 @@ impl<'a> EntityOwnerKeyData<'a> {
+                 ),
+             })?;
+ 
+-		let owner_key_version: Option<u64> = owner_key_version_i64.map(convert_version_to_u64);
++		let owner_key_version: Option<u64> =
++			owner_key_version_i64.map(parse_key_version).transpose()?;
+ 		let owner_group =
+ 			get_nullable_field!(entity, &owner_key_version_attribute_id, IdGeneratedId)?;
+ 
+@@ -584,6 +587,8 @@ impl<T: SessionKeyResolutionErrorSubtype> From<T> for SessionKeyResolutionError
+ 	}
+ }
+ 
++impl SessionKeyResolutionErrorSubtype for ApiCallError {}
++
+ impl SessionKeyResolutionErrorSubtype for KeyLoadError {}
+ 
+ impl SessionKeyResolutionErrorSubtype for KeyDecryptError {}
+diff --git a/tuta-sdk/rust/sdk/src/crypto/public_key_provider.rs b/tuta-sdk/rust/sdk/src/crypto/public_key_provider.rs
+--- a/tuta-sdk/rust/sdk/src/crypto/public_key_provider.rs
++++ b/tuta-sdk/rust/sdk/src/crypto/public_key_provider.rs
+@@ -9,7 +9,7 @@ use crate::services::generated::sys::PublicKeyService;
+ use crate::services::service_executor::ServiceExecutor;
+ use crate::services::ExtraServiceParams;
+ use crate::tutanota_constants::PublicKeyIdentifierType;
+-use crate::util::{convert_version_to_i64, convert_version_to_u64};
++use crate::util::{convert_version_to_i64, parse_key_version};
+ use crate::ApiCallError;
+ use crypto_primitives::versioned::Versioned;
+ use std::sync::Arc;
+@@ -69,7 +69,7 @@ impl PublicKeyProvider {
+ 			.get::<PublicKeyService>(request_data, ExtraServiceParams::default())
+ 			.await?;
+ 
+-		let pub_keys = Self::convert_to_versioned_public_keys(public_key_get_out);
++		let pub_keys = Self::convert_to_versioned_public_keys(public_key_get_out)?;
+ 		Self::enforce_rsa_key_version_constraint(&pub_keys)?;
+ 		if version.is_some() && pub_keys.version != version.unwrap() {
+ 			Err(PublicKeyLoadingError::KeyValidationError(
+@@ -98,8 +98,11 @@ impl PublicKeyProvider {
+ 
+ 	fn convert_to_versioned_public_keys(
+ 		public_key_get_out: PublicKeyGetOut,
+-	) -> Versioned<PublicKey> {
+-		Versioned {
++	) -> Result<Versioned<PublicKey>, PublicKeyLoadingError> {
++		fn invalid(error: impl std::fmt::Display) -> PublicKeyLoadingError {
++			PublicKeyLoadingError::KeyValidationError(error.to_string())
++		}
++		Ok(Versioned {
+ 			object: match public_key_get_out {
+ 				PublicKeyGetOut {
+ 					_format,
+@@ -108,7 +111,9 @@ impl PublicKeyProvider {
+ 					pubKyberKey: None,
+ 					pubRsaKey: Some(rsa_pub_key),
+ 					signature: _,
+-				} => PublicKey::Rsa(RSAPublicKey::deserialize(rsa_pub_key.as_slice()).unwrap()),
++				} => PublicKey::Rsa(
++					RSAPublicKey::deserialize(rsa_pub_key.as_slice()).map_err(invalid)?,
++				),
+ 				PublicKeyGetOut {
+ 					_format,
+ 					pubKeyVersion: _,
+@@ -117,8 +122,10 @@ impl PublicKeyProvider {
+ 					pubRsaKey: Some(rsa_pub_key),
+ 					signature: _,
+ 				} => PublicKey::RsaX25519(RsaX25519PublicKeys {
+-					rsa_public_key: RSAPublicKey::deserialize(rsa_pub_key.as_slice()).unwrap(),
+-					x25519_public_key: X25519PublicKey::from_bytes(ecc_pub_key.as_slice()).unwrap(),
++					rsa_public_key: RSAPublicKey::deserialize(rsa_pub_key.as_slice())
++						.map_err(invalid)?,
++					x25519_public_key: X25519PublicKey::from_bytes(ecc_pub_key.as_slice())
++						.map_err(invalid)?,
+ 				}),
+ 				PublicKeyGetOut {
+ 					_format,
+@@ -128,14 +135,15 @@ impl PublicKeyProvider {
+ 					pubRsaKey: None,
+ 					signature: _,
+ 				} => PublicKey::TutaCrypt(TutaCryptPublicKeys {
+-					x25519_public_key: X25519PublicKey::from_bytes(ecc_pub_key.as_slice()).unwrap(),
++					x25519_public_key: X25519PublicKey::from_bytes(ecc_pub_key.as_slice())
++						.map_err(invalid)?,
+ 					kyber_public_key: KyberPublicKey::deserialize(kyber_pub_key.as_slice())
+-						.unwrap(),
++						.map_err(invalid)?,
+ 				}),
+-				_ => panic!("invalid public key combination"),
++				_ => return Err(invalid("invalid public key combination")),
+ 			},
+-			version: convert_version_to_u64(public_key_get_out.pubKeyVersion),
+-		}
++			version: parse_key_version(public_key_get_out.pubKeyVersion)?,
++		})
+ 	}
+ }
+ 
+@@ -440,8 +448,7 @@ mod tests {
+ 		use mockall::predicate::{always, eq};
+ 
+ 		#[tokio::test]
+-		#[should_panic]
+-		async fn panics_if_the_version_is_negative() {
++		async fn rejects_a_negative_version() {
+ 			let (
+ 				_,
+ 				public_key_identifier,
+@@ -470,10 +477,10 @@ mod tests {
+ 					})
+ 				});
+ 			let public_key_provider = make_public_key_provider(service_executor);
+-			// this is expected to panic!
+-			let _ = public_key_provider
++			assert!(public_key_provider
+ 				.load_current_pub_key(&public_key_identifier)
+-				.await;
++				.await
++				.is_err());
+ 		}
+ 	}
+ }
+diff --git a/tuta-sdk/rust/sdk/src/crypto/rsa.rs b/tuta-sdk/rust/sdk/src/crypto/rsa.rs
+--- a/tuta-sdk/rust/sdk/src/crypto/rsa.rs
++++ b/tuta-sdk/rust/sdk/src/crypto/rsa.rs
+@@ -225,7 +225,7 @@ impl RSAPrivateKey {
+ 	/// Parse from encoded form.
+ 	pub fn deserialize(bytes: &[u8]) -> Result<Self, RSAKeyError> {
+ 		let [modulus, private_exponent, prime_p, prime_q, _exponent_p, _exponent_q, _crt_coefficient] =
+-			decode_nibble_arrays(bytes).unwrap();
++			decode_nibble_arrays(bytes)?;
+ 		Self::from_components(modulus, private_exponent, prime_p, prime_q)
+ 	}
+ 
+diff --git a/tuta-sdk/rust/sdk/src/crypto_entity_client.rs b/tuta-sdk/rust/sdk/src/crypto_entity_client.rs
+--- a/tuta-sdk/rust/sdk/src/crypto_entity_client.rs
++++ b/tuta-sdk/rust/sdk/src/crypto_entity_client.rs
+@@ -29,7 +29,7 @@ use crate::rest_error::HttpError;
+ use crate::tutanota_constants::{
+ 	EncryptionAuthStatus, PublicKeyIdentifierType, SYSTEM_GROUP_MAIL_ADDRESS,
+ };
+-use crate::util::convert_version_to_u64;
++use crate::util::{malformed_response, parse_key_version};
+ use crate::{ApiCallError, ListLoadDirection};
+ use crate::{GeneratedId, IdTupleGenerated, TypeRef};
+ use crypto_primitives::key::GenericAesKey;
+@@ -38,6 +38,13 @@ use serde::de::DeserializeOwned;
+ use serde::Serialize;
+ 
+ // A high level interface to manipulate encrypted entities/instances via the REST API
++fn as_array(value: &ElementValue) -> Option<&Vec<ElementValue>> {
++	match value {
++		ElementValue::Array(values) => Some(values),
++		_ => None,
++	}
++}
++
+ pub struct CryptoEntityClient {
+ 	entity_client: Arc<EntityClient>,
+ 	entity_facade: Arc<dyn EntityFacade>,
+@@ -318,11 +325,7 @@ impl CryptoEntityClient {
+ 				self.decrypt_with_session_key(type_model, parsed_entity, session_key)
+ 					.await
+ 			},
+-			// `resolve_session_key()` only returns none if the entity is unencrypted, so
+-			// no need to handle it
+-			None => {
+-				unreachable!()
+-			},
++			None => Err(malformed_response("no session key")),
+ 		}
+ 	}
+ 
+@@ -402,14 +405,13 @@ impl CryptoEntityClient {
+ 		let bucket_key_id = mail_model.get_attribute_id_by_attribute_name("bucketKey")?;
+ 		let bucket_key = mail
+ 			.get(&bucket_key_id.to_string())
+-			.expect("Expected buckeyKey aggregation to be an array")
+-			.assert_array_ref()
+-			.first()
+-			.map(ElementValue::assert_dict_ref);
++			.and_then(as_array)
++			.ok_or_else(|| malformed_response("bucketKey"))?
++			.first();
+ 
+ 		match bucket_key {
+ 			None => Ok(None),
+-			Some(bucket_key) => {
++			Some(ElementValue::Dict(bucket_key)) => {
+ 				let bucket_key_model = self
+ 					.entity_client
+ 					.resolve_server_type_ref(&BucketKey::type_ref())?;
+@@ -421,29 +423,33 @@ impl CryptoEntityClient {
+ 
+ 				let bucket_key_group = bucket_key
+ 					.get(&bucket_key_group_id.to_string())
+-					.expect("bucketKey keyGroup association should be present as array")
+-					.assert_array_ref()
+-					.first()
+-					.expect("key group should be set on TutaCrypt bucket key")
+-					.assert_generated_id();
+-
+-				let sender_identity_pub_key =
+-					sender_identity_pub_key.map(|sender_identity_pub_key| {
+-						let bucket_sender_kv = bucket_key
+-							.get(&bucket_sender_kv_id.to_string())
+-							.expect("sender key version should be set on TutaCrypt bucket key")
+-							.assert_number();
+-						Versioned {
+-							version: convert_version_to_u64(bucket_sender_kv),
+-							object: sender_identity_pub_key,
+-						}
+-					});
++					.and_then(as_array)
++					.and_then(|groups| groups.first());
++				let Some(ElementValue::IdGeneratedId(bucket_key_group)) = bucket_key_group else {
++					return Err(malformed_response("keyGroup of a bucketKey"));
++				};
++
++				let sender_identity_pub_key = match sender_identity_pub_key {
++					None => None,
++					Some(object) => {
++						let Some(ElementValue::Number(version)) =
++							bucket_key.get(&bucket_sender_kv_id.to_string())
++						else {
++							return Err(malformed_response("senderKeyVersion of a bucketKey"));
++						};
++						Some(Versioned {
++							version: parse_key_version(*version)?,
++							object,
++						})
++					},
++				};
+ 
+ 				let auth_status = self
+ 					.authenticate_main_instance(sender_identity_pub_key, mail, bucket_key_group)
+ 					.await?;
+ 				Ok(Some(auth_status as i64))
+ 			},
++			Some(_) => Err(malformed_response("bucketKey")),
+ 		}
+ 	}
+ 
+@@ -461,7 +467,9 @@ impl CryptoEntityClient {
+ 					.key_loader_facade
+ 					.load_current_key_pair(recipient_group)
+ 					.await
+-					.expect("loading our own current key pair");
++					.map_err(|e| {
++						ApiCallError::internal_with_err(e, "loading our own current key pair")
++					})?;
+ 				match current_key_pair.object {
+ 					AsymmetricKeyPair::RSAKeyPair(_) | AsymmetricKeyPair::RSAX25519KeyPair(_) => {
+ 						Ok(EncryptionAuthStatus::RSANoAuthentication)
+@@ -480,33 +488,30 @@ impl CryptoEntityClient {
+ 					.resolve_server_type_ref(&Mail::type_ref())?;
+ 				let confidential_id =
+ 					mail_model.get_attribute_id_by_attribute_name("confidential")?;
+-				let confidential = mail
+-					.get(&confidential_id)
+-					.expect("Expected confidential flag to be in mail instance")
+-					.assert_bool();
++				let Some(&ElementValue::Bool(confidential)) = mail.get(&confidential_id) else {
++					return Err(malformed_response("confidential flag of a mail"));
++				};
+ 
+ 				// TutaCrypt: we try authenticating
+ 				let sender_verification_address = if confidential {
+ 					let mail_address_model = self
+ 						.entity_client
+ 						.resolve_server_type_ref(&MailAddress::type_ref())?;
+-					let sender_id = mail_model
+-						.get_attribute_id_by_attribute_name("sender")
+-						.expect("Expected sender attribute to be in mail");
++					let sender_id = mail_model.get_attribute_id_by_attribute_name("sender")?;
+ 					let sender = mail
+ 						.get(&sender_id)
+-						.expect("expected sender association to be an array")
+-						.assert_array()
+-						.first()
+-						.expect("Expected sender flag to be in mail instance")
+-						.assert_dict();
++						.and_then(as_array)
++						.and_then(|senders| senders.first());
++					let Some(ElementValue::Dict(sender)) = sender else {
++						return Err(malformed_response("sender of a mail"));
++					};
+ 					let mail_address_addr_id =
+ 						mail_address_model.get_attribute_id_by_attribute_name("address")?;
+-					let sender_address = sender
+-						.get(&mail_address_addr_id)
+-						.expect("Expected mailAddress should have address attribute")
+-						.assert_string();
+-					sender_address
++					let Some(ElementValue::String(address)) = sender.get(&mail_address_addr_id)
++					else {
++						return Err(malformed_response("sender address of a mail"));
++					};
++					address.clone()
+ 				} else {
+ 					SYSTEM_GROUP_MAIL_ADDRESS.to_string()
+ 				};
+diff --git a/tuta-sdk/rust/sdk/src/customer/customer_facade.rs b/tuta-sdk/rust/sdk/src/customer/customer_facade.rs
+--- a/tuta-sdk/rust/sdk/src/customer/customer_facade.rs
++++ b/tuta-sdk/rust/sdk/src/customer/customer_facade.rs
+@@ -28,10 +28,9 @@ impl CustomerFacade {
+ 	pub async fn fetch_customer(&self) -> Result<Customer, ApiCallError> {
+ 		let user: Arc<User> = self.user_facade.get_user();
+ 		let Some(customer_id) = &user.customer else {
+-			return Err(ApiCallError::internal(format!(
+-				"User {} without a customer id",
+-				user._id.as_ref().unwrap()
+-			)));
++			return Err(ApiCallError::internal(
++				"User without a customer id".to_owned(),
++			));
+ 		};
+ 
+ 		let customer = self.crypto_entity_client.load(customer_id).await?;
+diff --git a/tuta-sdk/rust/sdk/src/entities/entity_facade.rs b/tuta-sdk/rust/sdk/src/entities/entity_facade.rs
+--- a/tuta-sdk/rust/sdk/src/entities/entity_facade.rs
++++ b/tuta-sdk/rust/sdk/src/entities/entity_facade.rs
+@@ -14,6 +14,7 @@ use crate::metamodel::{
+ 	AssociationType, Cardinality, ElementType, ModelAssociation, ModelValue, TypeModel, ValueType,
+ };
+ use crate::type_model_provider::TypeModelProvider;
++use crate::util::malformed_response;
+ use crate::{ApiCallError, TypeRef};
+ use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+ use base64::Engine;
+@@ -347,9 +348,12 @@ impl EntityFacadeImpl {
+ 			let aggregate_type_model = self
+ 				.type_model_provider
+ 				.resolve_server_type_ref(&dependency_typeref)
+-				.unwrap_or_else(|| panic!("Undefined aggregate type_model {}", dependency_typeref));
++				.ok_or_else(|| {
++					ApiCallError::internal(format!(
++						"Undefined aggregate type_model {dependency_typeref}"
++					))
++				})?;
+ 
+-			let mut aggregate_vec = Vec::with_capacity(association_data.assert_array_ref().len());
+ 			let ElementValue::Array(association_data) = association_data else {
+ 				return Err(ApiCallError::InternalSdkError {
+ 					error_message: format!(
+@@ -358,6 +362,7 @@ impl EntityFacadeImpl {
+ 					),
+ 				});
+ 			};
++			let mut aggregate_vec = Vec::with_capacity(association_data.len());
+ 			for (index, aggregate) in association_data.into_iter().enumerate() {
+ 				match aggregate {
+ 					ElementValue::Dict(entity) => {
+@@ -428,7 +433,10 @@ impl EntityFacadeImpl {
+ 		match (&model_value.cardinality, &model_value.encrypted, value) {
+ 			(Cardinality::One, true, value) if value.eq(&ElementValue::String(String::new())) => {
+ 				// If the value is an empty string (default for encrypted fields) then return default value
+-				let value = model_value.value_type.get_default();
++				let value = model_value
++					.value_type
++					.get_default()
++					.ok_or_else(|| malformed_response("empty id"))?;
+ 				Ok(MappedValue { value, error: None })
+ 			},
+ 			(Cardinality::ZeroOrOne, _, ElementValue::Null) => {
+@@ -444,10 +452,13 @@ impl EntityFacadeImpl {
+ 
+ 				match Self::parse_decrypted_value(model_value.value_type.clone(), plaintext) {
+ 					Ok(value) => Ok(MappedValue { value, error: None }),
+-					Err(err) => Ok(MappedValue {
+-						value: model_value.value_type.get_default(),
+-						error: Some(format!("Failed to decrypt {key}. {err}")),
+-					}),
++					Err(err) => match model_value.value_type.get_default() {
++						Some(value) => Ok(MappedValue {
++							value,
++							error: Some(format!("Failed to decrypt {key}. {err}")),
++						}),
++						None => Err(err),
++					},
+ 				}
+ 			},
+ 			(Cardinality::One | Cardinality::ZeroOrOne, false, value) => {
+@@ -522,9 +533,7 @@ impl EntityFacadeImpl {
+ 				Ok(ElementValue::String(uncompressed_string))
+ 			},
+ 
+-			ValueType::GeneratedId | ValueType::CustomId => {
+-				unreachable!("Cannot convert {value_type:?} to ElementValue");
+-			},
++			ValueType::GeneratedId | ValueType::CustomId => Err(malformed_response("encrypted id")),
+ 		}
+ 	}
+ 
+diff --git a/tuta-sdk/rust/sdk/src/entity_client.rs b/tuta-sdk/rust/sdk/src/entity_client.rs
+--- a/tuta-sdk/rust/sdk/src/entity_client.rs
++++ b/tuta-sdk/rust/sdk/src/entity_client.rs
+@@ -15,9 +15,10 @@ use crate::json_serializer::JsonSerializer;
+ use crate::metamodel::{ElementType, TypeModel};
+ use crate::rest_error::HttpError;
+ use crate::type_model_provider::TypeModelProvider;
+-use crate::util::extract_parsed_entity_id;
++use crate::util::{extract_parsed_entity_id, malformed_response};
+ use crate::GeneratedId;
+ use crate::{ApiCallError, CustomId, HeadersProvider, ListLoadDirection, TypeRef};
++use std::collections::HashSet;
+ use std::sync::Arc;
+ 
+ /// Maximum number of element ids per `load_multiple` request, as in TS.
+@@ -82,9 +83,9 @@ impl EntityClient {
+ 		let response_bytes = self
+ 			.prepare_and_fire(type_ref, url)
+ 			.await?
+-			.expect("no body");
+-		let response_entity =
+-			serde_json::from_slice::<RawEntity>(response_bytes.as_slice()).unwrap();
++			.ok_or_else(|| malformed_response("no body"))?;
++		let response_entity = serde_json::from_slice::<RawEntity>(response_bytes.as_slice())
++			.map_err(|e| ApiCallError::internal_with_err(e, "invalid response"))?;
+ 		let parsed_entity = self.json_serializer.parse(type_ref, response_entity)?;
+ 		Ok(parsed_entity)
+ 	}
+@@ -132,6 +133,7 @@ impl EntityClient {
+ 		.to_string();
+ 		let mut done = false;
+ 		let mut load_all_result: Vec<ParsedEntity> = vec![];
++		let mut page_ends = HashSet::new();
+ 		let type_model = self.resolve_client_type_ref(type_ref)?;
+ 
+ 		let id_field_attribute_id: String = type_model
+@@ -169,7 +171,16 @@ impl EntityClient {
+ 				.clone();
+ 
+ 			done = result.is_empty();
+-			min_id = extract_parsed_entity_id(type_ref, entity_id).1;
++			// The server's type model decides what kind of id this is.
++			min_id = match entity_id {
++				ElementValue::IdTupleGeneratedElementId(id) => id.element_id.to_string(),
++				ElementValue::IdTupleCustomElementId(id) => id.element_id.to_string(),
++				_ => return Err(malformed_response("id of a list element")),
++			};
++			// A page that ends where another did would be loaded for ever.
++			if !page_ends.insert(min_id.clone()) {
++				return Err(malformed_response("pages of a list"));
++			}
+ 			load_all_result.extend(result);
+ 		}
+ 
+@@ -193,11 +204,11 @@ impl EntityClient {
+ 			.ok_or_else(|| TypeNotFound {
+ 				type_ref: type_ref.clone(),
+ 			})?;
+-		assert_eq!(
+-			type_model.element_type,
+-			ElementType::ListElement,
+-			"cannot load range for non-list element"
+-		);
++		if type_model.element_type != ElementType::ListElement {
++			return Err(ApiCallError::internal(
++				"load_range requires a list element type".to_owned(),
++			));
++		}
+ 		let reverse = direction == ListLoadDirection::DESC;
+ 		let url = format!(
+ 			"{}/rest/{}/{}/{}?start={start_id}&count={count}&reverse={reverse}",
+@@ -206,9 +217,9 @@ impl EntityClient {
+ 		let response_bytes = self
+ 			.prepare_and_fire(type_ref, url)
+ 			.await?
+-			.expect("no body");
++			.ok_or_else(|| malformed_response("no body"))?;
+ 		let response_entities = serde_json::from_slice::<Vec<RawEntity>>(response_bytes.as_slice())
+-			.expect("invalid response");
++			.map_err(|e| ApiCallError::internal_with_err(e, "invalid response"))?;
+ 		let parsed_entities = response_entities
+ 			.into_iter()
+ 			.map(|e| self.json_serializer.parse(type_ref, e))
+@@ -403,12 +414,12 @@ impl EntityClient {
+ 		let response = self
+ 			.post_instance_changes(parsed_entity, type_ref, HttpMethod::PUT)
+ 			.await?;
+-		assert!(
+-			response.status >= 200 && response.status <= 299,
+-			"non-ok status code {}",
+-			response.status
+-		);
+-		Ok(())
++		match response.status {
++			200..=299 => Ok(()),
++			_ => Err(ApiCallError::ServerResponseError {
++				source: HttpError::from_http_response(response.status, &response.headers)?,
++			}),
++		}
+ 	}
+ 
+ 	/// Applies a `sys/PatchList` to a stored list element with a PATCH
+diff --git a/tuta-sdk/rust/sdk/src/id/custom_id.rs b/tuta-sdk/rust/sdk/src/id/custom_id.rs
+--- a/tuta-sdk/rust/sdk/src/id/custom_id.rs
++++ b/tuta-sdk/rust/sdk/src/id/custom_id.rs
+@@ -34,6 +34,16 @@ impl CustomId {
+ 		.unwrap()
+ 	}
+ 
++	/// `to_custom_string` for an id from the server: `None` unless it encodes a
++	/// string.
++	#[must_use]
++	pub fn try_to_custom_string(&self) -> Option<String> {
++		let bytes = base64::prelude::BASE64_URL_SAFE_NO_PAD
++			.decode(&self.0)
++			.ok()?;
++		String::from_utf8(bytes).ok()
++	}
++
+ 	/// Generates and returns a random `CustomId`
+ 	#[cfg(test)]
+ 	#[must_use]
+diff --git a/tuta-sdk/rust/sdk/src/instance_mapper.rs b/tuta-sdk/rust/sdk/src/instance_mapper.rs
+--- a/tuta-sdk/rust/sdk/src/instance_mapper.rs
++++ b/tuta-sdk/rust/sdk/src/instance_mapper.rs
+@@ -412,7 +412,7 @@ impl<'de> Deserializer<'de> for ElementValueDeserializer<'de> {
+ 		V: Visitor<'de>,
+ 	{
+ 		let ElementValueKey::AttributeId(attribute_id) = self.attribute_id else {
+-			todo!()
++			return Err(self.wrong_type_err("attribute"));
+ 		};
+ 
+ 		if let ElementValue::Array(arr) = self.value {
+@@ -491,7 +491,7 @@ impl<'de> Deserializer<'de> for ElementValueDeserializer<'de> {
+ 		let attribute_id = match self.attribute_id {
+ 			ElementValueKey::AttributeId(attribute_id) => attribute_id,
+ 			ElementValueKey::MaybeErrorKeys(_) | ElementValueKey::Errors => {
+-				unreachable!()
++				return Err(self.wrong_type_err("attribute"));
+ 			},
+ 		};
+ 
+@@ -645,9 +645,9 @@ impl<'de> Deserializer<'de> for ElementValueDeserializer<'de> {
+ 						);
+ 						visitor.visit_map(deserializer)
+ 					} else {
+-						unreachable!(
+-							"ElementValue should be a ParsedEntity for One or ZeroOrOne aggregates"
+-						)
++						Err(DeError(format!(
++							"association {attribute_id:?} does not hold an aggregate"
++						)))
+ 					}
+ 				},
+ 				Cardinality::Any => {
+diff --git a/tuta-sdk/rust/sdk/src/json_element.rs b/tuta-sdk/rust/sdk/src/json_element.rs
+--- a/tuta-sdk/rust/sdk/src/json_element.rs
++++ b/tuta-sdk/rust/sdk/src/json_element.rs
+@@ -20,6 +20,13 @@ pub type RawEntity = HashMap<String, JsonElement>;
+ 
+ struct JsonElementVisitor;
+ 
++/// A JSON number as the 32-bit one an entity can hold.
++fn number<N: TryInto<i32>, E: Error>(value: N) -> Result<i32, E> {
++	value
++		.try_into()
++		.map_err(|_| E::custom("number out of range"))
++}
++
+ impl<'de> Visitor<'de> for JsonElementVisitor {
+ 	type Value = JsonElement;
+ 
+@@ -38,21 +45,21 @@ impl<'de> Visitor<'de> for JsonElementVisitor {
+ 	where
+ 		E: Error,
+ 	{
+-		Ok(JsonElement::Number(i32::try_from(v).unwrap()))
++		Ok(JsonElement::Number(number(v)?))
+ 	}
+ 
+ 	fn visit_u32<E>(self, v: u32) -> Result<Self::Value, E>
+ 	where
+ 		E: Error,
+ 	{
+-		Ok(JsonElement::Number(i32::try_from(v).unwrap()))
++		Ok(JsonElement::Number(number(v)?))
+ 	}
+ 
+ 	fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
+ 	where
+ 		E: Error,
+ 	{
+-		Ok(JsonElement::Number(i32::try_from(v).unwrap()))
++		Ok(JsonElement::Number(number(v)?))
+ 	}
+ 
+ 	fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+diff --git a/tuta-sdk/rust/sdk/src/json_serializer.rs b/tuta-sdk/rust/sdk/src/json_serializer.rs
+--- a/tuta-sdk/rust/sdk/src/json_serializer.rs
++++ b/tuta-sdk/rust/sdk/src/json_serializer.rs
+@@ -92,7 +92,13 @@ impl JsonSerializer {
+ 					if !value_type.encrypted && v.is_empty() =>
+ 				{
+ 					// If the value is an empty string and not encrypted, we resolve the field to its default value.
+-					value_type.value_type.get_default()
++					value_type
++						.value_type
++						.get_default()
++						.ok_or_else(|| InvalidValue {
++							type_ref: type_ref.clone(),
++							field: value_name.clone(),
++						})?
+ 				},
+ 				(Cardinality::One | Cardinality::ZeroOrOne, JsonElement::String(s))
+ 					if value_type.encrypted =>
+@@ -134,11 +140,7 @@ impl JsonSerializer {
+ 				&association_type.cardinality,
+ 				value,
+ 			) {
+-				(
+-					AssociationType::Aggregation,
+-					_,
+-					JsonElement::Array(elements)
+-				) => {
++				(AssociationType::Aggregation, _, JsonElement::Array(elements)) => {
+ 					let parsed_aggregates = self.parse_aggregated_array(
+ 						association_name,
+ 						&association_type_ref,
+@@ -148,43 +150,51 @@ impl JsonSerializer {
+ 						association_id_string.clone(),
+ 						ElementValue::Array(parsed_aggregates),
+ 					);
+-				}
++				},
+ 				(
+ 					AssociationType::ListElementAssociationGenerated
+ 					| AssociationType::BlobElementAssociation,
+ 					_,
+ 					JsonElement::Array(vec),
+ 				) => {
+-					let ids = self.parse_id_tuple_list_generated(type_ref, association_name, vec)?;
++					let ids =
++						self.parse_id_tuple_list_generated(type_ref, association_name, vec)?;
+ 					mapped.insert(association_id_string.clone(), ElementValue::Array(ids));
+-				}
+-				(
+-					AssociationType::ListElementAssociationCustom,
+-					_,
+-					JsonElement::Array(vec)
+-				) => {
++				},
++				(AssociationType::ListElementAssociationCustom, _, JsonElement::Array(vec)) => {
+ 					let ids = self.parse_id_tuple_list_custom(type_ref, association_name, vec)?;
+ 					mapped.insert(association_id_string.clone(), ElementValue::Array(ids));
+-				}
++				},
+ 				(
+ 					AssociationType::ListAssociation | AssociationType::ElementAssociation,
+ 					_,
+ 					JsonElement::Array(vec),
+ 				) => {
+ 					let element_values = vec
+-							.into_iter()
+-							.map(|j| {
+-								if let JsonElement::String(id) = j {
+-									// Note: it's not always generated id, but it's fine probably
+-									ElementValue::IdGeneratedId(GeneratedId(id))
+-								} else {
+-									panic!("id not a string? wow")
+-								}
+-							})
+-							.collect::<Vec<ElementValue>>();
+-					mapped.insert(association_id_string.clone(), ElementValue::Array(element_values));
+-				}
+-				(_, _, value) => panic!("Unknown Association/cardinality/valueType combination: association id = {:?} cardinality = {:?} valueType = {:?} value {:?}", association_id, association_type.cardinality, association_type.association_type, value),
++						.into_iter()
++						.map(|j| {
++							if let JsonElement::String(id) = j {
++								// Note: it's not always generated id, but it's fine probably
++								Ok(ElementValue::IdGeneratedId(GeneratedId(id)))
++							} else {
++								Err(InvalidValue {
++									type_ref: type_ref.clone(),
++									field: association_name.to_owned(),
++								})
++							}
++						})
++						.collect::<Result<Vec<ElementValue>, _>>()?;
++					mapped.insert(
++						association_id_string.clone(),
++						ElementValue::Array(element_values),
++					);
++				},
++				_ => {
++					return Err(InvalidValue {
++						type_ref: type_ref.clone(),
++						field: association_name.to_owned(),
++					})
++				},
+ 			}
+ 		}
+ 
+@@ -486,7 +496,8 @@ impl JsonSerializer {
+ 				Some(JsonElement::String(v.into()))
+ 			},
+ 			(ValueType::CompressedString, ElementValue::String(_)) => {
+-				unimplemented!("compressed string")
++				// Only encrypted values are compressed.
++				None
+ 			},
+ 			_ => None,
+ 		}
+@@ -610,9 +621,7 @@ impl JsonSerializer {
+ 			(ValueType::CustomId, JsonElement::String(v)) => {
+ 				Ok(ElementValue::IdCustomId(CustomId(v)))
+ 			},
+-			(ValueType::CompressedString, JsonElement::String(_)) => {
+-				unimplemented!("compressed string")
+-			},
++			// A compressed string is always encrypted, so it does not get here.
+ 			_ => invalid_value(),
+ 		}
+ 	}
+diff --git a/tuta-sdk/rust/sdk/src/key_loader_facade.rs b/tuta-sdk/rust/sdk/src/key_loader_facade.rs
+--- a/tuta-sdk/rust/sdk/src/key_loader_facade.rs
++++ b/tuta-sdk/rust/sdk/src/key_loader_facade.rs
+@@ -7,7 +7,7 @@ use crate::key_cache::KeyCache;
+ use crate::typed_entity_client::TypedEntityClient;
+ #[cfg_attr(test, mockall_double::double)]
+ use crate::user_facade::UserFacade;
+-use crate::util::convert_version_to_u64;
++use crate::util::parse_key_version;
+ use crate::CustomId;
+ use crate::GeneratedId;
+ use crate::IdTupleCustom;
+@@ -113,8 +113,13 @@ impl KeyLoaderFacade {
+ 		let list_id = group.formerGroupKeys.clone().list;
+ 
+ 		let start_id = CustomId::from_custom_string(&current_group_key.version.to_string());
+-		let amount_of_keys_including_target =
+-			(current_group_key.version - target_key_version) as usize;
++		let amount_of_keys_including_target = current_group_key
++			.version
++			.checked_sub(target_key_version)
++			.and_then(|amount| usize::try_from(amount).ok())
++			.ok_or_else(|| KeyLoadError {
++				reason: format!("Version {target_key_version} is newer than the current group key"),
++			})?;
+ 
+ 		let former_keys: Vec<GroupKey> = self
+ 			.entity_client
+@@ -135,14 +140,11 @@ impl KeyLoaderFacade {
+ 		let retrieved_keys_count = former_keys.len();
+ 
+ 		for former_key in former_keys {
+-			let version = self.decode_group_key_version(
+-				&former_key
+-					._id
+-					.as_ref()
+-					.expect("no id on group key!")
+-					.element_id,
+-			)?;
+-			let next_version = version + 1;
++			let id = former_key._id.as_ref().ok_or_else(|| KeyLoadError {
++				reason: "no id on group key".to_owned(),
++			})?;
++			let version = self.decode_group_key_version(&id.element_id)?;
++			let next_version = version.saturating_add(1);
+ 
+ 			match next_version.cmp(&last_version) {
+ 				Ordering::Less => {
+@@ -168,21 +170,23 @@ impl KeyLoaderFacade {
+ 			}
+ 		}
+ 
+-		if last_version != target_key_version || last_group_key_instance.is_none() {
++		let (true, Some(group_key_instance)) =
++			(last_version == target_key_version, last_group_key_instance)
++		else {
+ 			return Err(KeyLoadError { reason: format!("Could not get last version (last version is {last_version} of {retrieved_keys_count} key(s) loaded from list {list_id}") });
+-		}
++		};
+ 
+ 		Ok(FormerGroupKey {
+ 			symmetric_group_key: last_group_key,
+-			group_key_instance: last_group_key_instance.unwrap(),
++			group_key_instance,
+ 		})
+ 	}
+ 
+ 	fn decode_group_key_version(&self, element_id: &CustomId) -> Result<u64, KeyLoadError> {
+ 		element_id
+-			.to_custom_string()
+-			.parse()
+-			.map_err(|_| KeyLoadError {
++			.try_to_custom_string()
++			.and_then(|version| version.parse().ok())
++			.ok_or_else(|| KeyLoadError {
+ 				reason: format!("Failed to decode group key version: {}", element_id),
+ 			})
+ 	}
+@@ -228,9 +232,9 @@ impl KeyLoaderFacade {
+ 		);
+ 		let group_membership = self.user_facade.get_membership(group_id)?;
+ 		let required_user_group_key = self
+-			.load_sym_user_group_key(convert_version_to_u64(group_membership.symKeyVersion))
++			.load_sym_user_group_key(parse_key_version(group_membership.symKeyVersion)?)
+ 			.await?;
+-		let version = convert_version_to_u64(group_membership.groupKeyVersion);
++		let version = parse_key_version(group_membership.groupKeyVersion)?;
+ 		let object = required_user_group_key
+ 			.decrypt_aes_key(&group_membership.symEncGKey)
+ 			.map_err(|e| KeyLoadError {
+@@ -268,9 +272,7 @@ impl KeyLoaderFacade {
+ 		requested_version: u64,
+ 	) -> Result<AsymmetricKeyPair, KeyLoadError> {
+ 		let group: Group = self.entity_client.load(key_pair_group_id).await?;
+-		let current_group_key = self
+-			.get_current_sym_group_key(group._id.as_ref().expect("no id on group!"))
+-			.await?;
++		let current_group_key = self.get_current_sym_group_key(key_pair_group_id).await?;
+ 
+ 		if requested_version > current_group_key.version {
+ 			// TODO when implementing cache
+@@ -292,7 +294,7 @@ impl KeyLoaderFacade {
+ 		let group: Group = self.entity_client.load(group_id).await?;
+ 
+ 		let current_group_key = self.get_current_sym_group_key(group_id).await?;
+-		if convert_version_to_u64(group.groupKeyVersion) != current_group_key.version {
++		if parse_key_version(group.groupKeyVersion)? != current_group_key.version {
+ 			// There is a race condition after rotating the group key were the group entity in the cache is not in sync with current key version in the key cache.
+ 			// group.groupKeyVersion might be newer than current_group_key.version.
+ 			// We reload group and user and refresh entity and key cache to synchronize both caches.
+@@ -312,7 +314,7 @@ impl KeyLoaderFacade {
+ 			Self::validate_and_decrypt_key_pair(group.currentKeys, group_id, &current_group_key)?;
+ 		Ok(Versioned {
+ 			object: key_pair,
+-			version: convert_version_to_u64(group.groupKeyVersion),
++			version: parse_key_version(group.groupKeyVersion)?,
+ 		})
+ 	}
+ 
+@@ -322,7 +324,9 @@ impl KeyLoaderFacade {
+ 		requested_version: u64,
+ 		current_group_key: VersionedAesKey,
+ 	) -> Result<AsymmetricKeyPair, KeyLoadError> {
+-		let key_pair_group_id = &group._id.clone().unwrap();
++		let key_pair_group_id = &group._id.clone().ok_or_else(|| KeyLoadError {
++			reason: "no id on group".to_owned(),
++		})?;
+ 		let key_pair: Option<KeyPair>;
+ 		let sym_group_key: VersionedAesKey;
+ 		match requested_version.cmp(&current_group_key.version) {
+@@ -331,7 +335,7 @@ impl KeyLoaderFacade {
+ 			},
+ 			Ordering::Equal => {
+ 				sym_group_key = current_group_key;
+-				if convert_version_to_u64(group.groupKeyVersion) == sym_group_key.version {
++				if parse_key_version(group.groupKeyVersion)? == sym_group_key.version {
+ 					key_pair = group.currentKeys
+ 				} else {
+ 					let former_keys_list = group.formerGroupKeys.list;
+@@ -412,7 +416,7 @@ mod tests {
+ 		generate_former_keys, generate_group_with_keys, generate_random_group,
+ 		random_aes256_versioned_key, FORMER_KEYS,
+ 	};
+-	use crate::util::{convert_version_to_i64, get_vec_reversed};
++	use crate::util::{convert_version_to_i64, convert_version_to_u64, get_vec_reversed};
+ 	use crate::CustomId;
+ 	use crate::IdTupleGenerated;
+ 	use crypto_primitives::aes::InitializationVector;
+diff --git a/tuta-sdk/rust/sdk/src/login/login_facade.rs b/tuta-sdk/rust/sdk/src/login/login_facade.rs
+--- a/tuta-sdk/rust/sdk/src/login/login_facade.rs
++++ b/tuta-sdk/rust/sdk/src/login/login_facade.rs
+@@ -5,7 +5,7 @@ use base64::{DecodeError, Engine};
+ use thiserror::Error;
+ 
+ use crate::crypto::{generate_key_from_passphrase, sha256, Aes256Key};
+-use crate::element_value::ParsedEntity;
++use crate::element_value::{ElementValue, ParsedEntity};
+ use crate::entities::generated::sys::{Session, User};
+ use crate::entities::Entity;
+ #[cfg_attr(test, mockall_double::double)]
+@@ -19,7 +19,7 @@ use crate::typed_entity_client::TypedEntityClient;
+ use crate::user_facade::UserFacade;
+ #[cfg_attr(test, mockall_double::double)]
+ use crate::user_facade_factory::UserFacadeFactory;
+-use crate::util::BASE64_EXT;
++use crate::util::{malformed_response, BASE64_EXT};
+ use crate::ApiCallError::InternalSdkError;
+ use crate::CustomId;
+ use crate::GeneratedId;
+@@ -173,8 +173,12 @@ impl LoginFacade {
+ 				source: InternalSdkError {
+ 					error_message: "no access key on session!".to_owned(),
+ 				},
+-			})?
+-			.assert_bytes();
++			})?;
++		let ElementValue::Bytes(access_key_raw) = access_key_raw else {
++			return Err(LoginError::ApiCall {
++				source: malformed_response("access key on session"),
++			});
++		};
+ 		let access_key = GenericAesKey::from_bytes(access_key_raw.as_slice()).map_err(|e| {
+ 			LoginError::ApiCall {
+ 				source: InternalSdkError {
+diff --git a/tuta-sdk/rust/sdk/src/metamodel.rs b/tuta-sdk/rust/sdk/src/metamodel.rs
+--- a/tuta-sdk/rust/sdk/src/metamodel.rs
++++ b/tuta-sdk/rust/sdk/src/metamodel.rs
+@@ -41,16 +41,16 @@ pub enum ValueType {
+ }
+ 
+ impl ValueType {
+-	pub const fn get_default(&self) -> ElementValue {
+-		match self {
++	/// The value an empty field stands for; an id has none.
++	pub const fn get_default(&self) -> Option<ElementValue> {
++		Some(match self {
+ 			ValueType::String | ValueType::CompressedString => ElementValue::String(String::new()),
+ 			ValueType::Number => ElementValue::Number(0),
+ 			ValueType::Bytes => ElementValue::Bytes(Vec::new()),
+ 			ValueType::Date => ElementValue::Date(DateTime::from_millis(0)),
+ 			ValueType::Boolean => ElementValue::Bool(false),
+-			ValueType::GeneratedId => panic!("Can not have default value for GeneratedId"),
+-			ValueType::CustomId => panic!("Can not have default value for CustomId"),
+-		}
++			ValueType::GeneratedId | ValueType::CustomId => return None,
++		})
+ 	}
+ }
+ 
+diff --git a/tuta-sdk/rust/sdk/src/services/service_executor.rs b/tuta-sdk/rust/sdk/src/services/service_executor.rs
+--- a/tuta-sdk/rust/sdk/src/services/service_executor.rs
++++ b/tuta-sdk/rust/sdk/src/services/service_executor.rs
+@@ -17,13 +17,14 @@ use crate::services::{
+ 	DeleteService, ExtraServiceParams, GetService, PostService, PutService, Service,
+ };
+ use crate::type_model_provider::TypeModelProvider;
++use crate::util::malformed_response;
+ use crate::{ApiCallError, HeadersProvider};
++use crypto_primitives::key::GenericAesKey;
+ use serde::de::DeserializeOwned;
+ use serde::Serialize;
+ use std::borrow::Borrow;
+ use std::ops::Deref;
+ use std::sync::Arc;
+-use crypto_primitives::key::GenericAesKey;
+ 
+ /// wrapper around a service executor that is guaranteed to have the ability
+ /// to resolve session keys (and therefore to call services returning encrypted instances)
+@@ -337,7 +338,7 @@ impl Executor for ServiceExecutor {
+ 	where
+ 		OutputType: Entity + DeserializeOwned,
+ 	{
+-		let response_bytes = body.expect("no body");
++		let response_bytes = body.ok_or_else(|| malformed_response("no body"))?;
+ 		let response_entity = serde_json::from_slice::<RawEntity>(response_bytes.as_slice())
+ 			.map_err(|e| ApiCallError::internal_with_err(e, "Failed to serialize instance"))?;
+ 		let output_type_ref = &OutputType::type_ref();
+@@ -347,7 +348,7 @@ impl Executor for ServiceExecutor {
+ 		let type_model = self
+ 			.type_model_provider
+ 			.resolve_server_type_ref(output_type_ref)
+-			.expect("invalid type ref!");
++			.ok_or_else(|| malformed_response("no type model for the reply"))?;
+ 		let type_model: &TypeModel = type_model.borrow();
+ 
+ 		// A service return type that carries its own key is resolved from it.
+@@ -401,7 +402,7 @@ impl Executor for ServiceExecutor {
+ 				})?
+ 				// `resolve_session_key()` only returns none if the entity is unencrypted, so
+ 				// no need to handle it
+-				.expect("encrypted entity should resolve a session key");
++				.ok_or_else(|| malformed_response("no session key"))?;
+ 
+ 			let decrypted_entity =
+ 				self.entity_facade
+diff --git a/tuta-sdk/rust/sdk/src/typed_entity_client.rs b/tuta-sdk/rust/sdk/src/typed_entity_client.rs
+--- a/tuta-sdk/rust/sdk/src/typed_entity_client.rs
++++ b/tuta-sdk/rust/sdk/src/typed_entity_client.rs
+@@ -70,10 +70,10 @@ impl TypedEntityClient {
+ 		Self::check_if_encrypted(&type_model)?;
+ 		// TODO: enforce statically?
+ 		if type_model.element_type != ElementType::ListElement {
+-			panic!(
++			return Err(ApiCallError::internal(format!(
+ 				"load_range for non-list type {}/{}",
+ 				type_model.app, type_model.name
+-			)
++			)));
+ 		}
+ 		let entities = self
+ 			.entity_client
+diff --git a/tuta-sdk/rust/sdk/src/user_facade.rs b/tuta-sdk/rust/sdk/src/user_facade.rs
+--- a/tuta-sdk/rust/sdk/src/user_facade.rs
++++ b/tuta-sdk/rust/sdk/src/user_facade.rs
+@@ -5,7 +5,7 @@ use crate::entities::generated::sys::{GroupMembership, User};
+ use crate::groups::GroupType;
+ #[cfg_attr(test, mockall_double::double)]
+ use crate::key_cache::KeyCache;
+-use crate::util::convert_version_to_u64;
++use crate::util::parse_key_version;
+ use crate::ApiCallError;
+ use crate::GeneratedId;
+ use base64::prelude::BASE64_STANDARD;
+@@ -53,7 +53,7 @@ impl UserFacade {
+ 				.map_err(|e| ApiCallError::InternalSdkError {
+ 					error_message: e.to_string(),
+ 				})?,
+-			convert_version_to_u64(user_group_membership.groupKeyVersion),
++			parse_key_version(user_group_membership.groupKeyVersion)?,
+ 		);
+ 		self.key_cache
+ 			.set_current_user_group_key(current_user_group_key);
+diff --git a/tuta-sdk/rust/sdk/src/util.rs b/tuta-sdk/rust/sdk/src/util.rs
+--- a/tuta-sdk/rust/sdk/src/util.rs
++++ b/tuta-sdk/rust/sdk/src/util.rs
+@@ -3,7 +3,8 @@ use base64::engine::GeneralPurpose;
+ 
+ use crate::date::DateTime;
+ use crate::{
+-	element_value::ElementValue, CustomId, GeneratedId, IdTupleCustom, IdTupleGenerated, TypeRef,
++	element_value::ElementValue, ApiCallError, CustomId, GeneratedId, IdTupleCustom,
++	IdTupleGenerated, TypeRef,
+ };
+ 
+ #[cfg(test)]
+@@ -25,6 +26,17 @@ pub fn convert_version_to_u64(version: i64) -> u64 {
+ 	version.try_into().expect("got an invalid version number")
+ }
+ 
++/// A key version as the server sent it, which cannot be negative.
++pub(crate) fn parse_key_version(version: i64) -> Result<u64, ApiCallError> {
++	u64::try_from(version).map_err(|_| malformed_response("negative key version"))
++}
++
++/// The error for a reply that parses but does not hold what its type
++/// promises. `what` names the part, never its value.
++pub(crate) fn malformed_response(what: &str) -> ApiCallError {
++	ApiCallError::internal(format!("malformed server response: {what}"))
++}
++
+ #[must_use]
+ pub fn convert_version_to_i64(version: u64) -> i64 {
+ 	version.try_into().expect("got an invalid version number")
+@@ -58,7 +70,7 @@ pub fn downcast_mut<F: 'static, T: 'static>(of: &mut F) -> Option<&mut T> {
+ 
+ #[must_use]
+ pub fn first_bigger_than_second_custom_id(first_id: &CustomId, second_id: &CustomId) -> bool {
+-	first_id.to_custom_string() > second_id.to_custom_string()
++	first_id.try_to_custom_string() > second_id.try_to_custom_string()
+ }
+ 
+ #[must_use]

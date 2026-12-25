@@ -79,6 +79,8 @@ mod import;
 mod mail;
 mod mail_set_kind;
 mod mailbox_ops;
+#[cfg(test)]
+mod malformed_replies;
 mod mime;
 pub mod search;
 mod send;
