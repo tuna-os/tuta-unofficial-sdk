@@ -274,6 +274,34 @@ For a Flatpak build, list `cargo-sources.json` (see
 (or use a vendored tag) before `cargo build --offline --locked`, and install
 the binary you need.
 
+#### Building tuta-helper offline
+
+The vendored tag is also the self-contained source for a distribution that
+builds `tuta-helper` with no network (BuildStream, Flatpak). Its
+`Cargo.lock` lists every crate with a checksum and the one git dependency
+(uniffi-rs) with a commit. The crates themselves are not in the tag: fetch
+them first, for example with `cargo fetch --locked` or from the source list
+in `cargo-sources.json`, then build:
+
+```sh
+cargo build --release --locked --offline -p tuta-helper
+```
+
+Fetch everything in the lock file, the git dependency included: Cargo
+resolves the whole workspace even to build one package.
+
+The build needs Rust 1.88 or newer and a C compiler and linker (`aws-lc-sys`
+and `ring` compile C and assembly; `aws-lc-sys` needs CMake on some
+targets). It needs no Python, submodules or `prepare.sh`. CI makes the
+vendored form of every commit it tests and runs this build from it
+(`scripts/check-vendored.sh`).
+
+The code committed in `prepared/` is the Tuta SDK
+(`prepared/sdk/generated`, GPL-3.0, its `LICENSE.txt`) with the patches
+listed in `prepared/sdk/patches`, and tutabridge's `tutabridge-tuta` crate
+(`prepared/crates/tuta`, GPL-3.0-or-later). The crates Cargo fetches keep
+their own licences; `deny.toml` lists those allowed.
+
 ## The helper protocol
 
 `tuta-helper` is the library behind a JSON protocol on private stdio: a
@@ -1276,4 +1304,6 @@ GPL-3.0-or-later (see `LICENSE`), as the Tuta SDK and tutabridge are. The
 helper runs as a separate program from its caller. The Android library does
 not: `libtuta_ffi` runs inside the app, so an app that ships
 `tuta-sdk-android` is a combined work under GPL-3.0-or-later (Apache-2.0
-code such as Thunderbird for Android's may be combined into it).
+code such as Thunderbird for Android's may be combined into it). For the
+code a vendored tag bundles, see
+[Building tuta-helper offline](#building-tuta-helper-offline).
