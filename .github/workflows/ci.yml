@@ -171,6 +171,8 @@ jobs:
         run: |
           cargo +nightly fuzz run import_mime -- -max_total_time=20
           cargo +nightly fuzz run html_text -- -max_total_time=20
+          cargo +nightly fuzz run vcard -- -max_total_time=20
+          cargo +nightly fuzz run calendar_event -- -max_total_time=20
 
   deny:
     name: cargo-deny

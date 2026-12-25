@@ -297,7 +297,7 @@ fn address_text(address: &MailAddress) -> String {
 /// The body comes from the sender of a mail, so the time must grow with its
 /// size and no faster: nothing here copies or reads again the rest of the
 /// body for each tag.
-fn html_text(html: &str) -> String {
+pub(crate) fn html_text(html: &str) -> String {
     const SKIPPED: [(&str, &str); 2] = [("style", "</style"), ("script", "</script")];
     // Set when the rest of the body has no closing tag of that name. Then a
     // later opening tag of that name has none, and the search is not repeated.

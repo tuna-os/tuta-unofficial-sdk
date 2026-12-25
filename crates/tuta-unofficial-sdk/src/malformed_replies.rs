@@ -25,10 +25,12 @@ use tutasdk::{
         HttpMethod, RestClient, RestClientError, RestClientOptions, RestResponse,
     },
     crypto::sha256,
+    entities::generated::tutanota::Contact,
     type_model_provider::{TypeModelProvider, CLIENT_TYPE_MODEL},
+    GeneratedId,
 };
 
-use crate::{Client, SavedSession};
+use crate::{changelog::load_range, Client, SavedSession};
 
 const ORIGIN: &str = "https://tuta.test";
 const NO_ID: &str = "------------";
@@ -365,8 +367,13 @@ impl Account {
             self.passphrase_key.clone(),
         );
         let session = client.resume(saved).await.ok()?;
+        // The address book reads the same reply on its own.
+        let list = GeneratedId(CONTACTS.to_string());
+        let own = load_range::<Contact>(&session.sdk, &list, None, 200).await;
         let contacts = session.sdk.contact_facade.load_all_user_contacts();
-        Some(contacts.await.ok()?.len())
+        let count = contacts.await.ok()?.len();
+        assert!(!path.is_empty() || own.is_ok_and(|own| own.len() == count));
+        Some(count)
     }
 }
 

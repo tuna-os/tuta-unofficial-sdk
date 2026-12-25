@@ -7,6 +7,9 @@
 //! - `{"event":"ready"}`, `{"event":"reconnect"}`,
 //!   `{"event":"folders_changed"}`, `{"event":"mail_changed","folder":...}`,
 //!   `{"event":"unread_counts","unread":{<folder id>:<count>,...}}`
+//!   and, for a request with `"groupware": true`,
+//!   `{"event":"contacts_changed"}` and
+//!   `{"event":"calendar_changed","calendar":...}`,
 //!   as `WatchEvent` describes them;
 //! - a final `{"error":{"code":...}}` when the watch cannot go on.
 //!
@@ -82,7 +85,7 @@ where
     if request.version != VERSION {
         return Err(Error::UnsupportedVersion);
     }
-    let Operation::Watch(Watch { session }) = request.operation else {
+    let Operation::Watch(Watch { session, groupware }) = request.operation else {
         return Err(Error::InvalidRequest);
     };
     let mut stop = pin!(stop());
@@ -95,7 +98,13 @@ where
     let mut events = tokio::select! {
         biased;
         _ = &mut stop => return Ok(()),
-        events = session.watch() => events?,
+        events = async {
+            if groupware {
+                session.watch_all().await
+            } else {
+                session.watch().await
+            }
+        } => events?,
     };
     loop {
         tokio::select! {

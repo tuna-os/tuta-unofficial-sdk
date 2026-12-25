@@ -3,8 +3,8 @@
 An unofficial, community-maintained Tuta (Tutanota) SDK for Rust: sign in,
 read and decrypt mail, send it end-to-end encrypted (to Tuta recipients by
 key, to everyone else behind a password), keep drafts, manage folders and
-labels, import mail, keep contact passwords and watch the event bus for
-changes. Tuta offers no IMAP, SMTP or JMAP: mail is end-to-end encrypted on
+labels, import mail, keep the address book, read calendars and watch the
+event bus for changes. Tuta offers no IMAP, SMTP or JMAP: mail is end-to-end encrypted on
 the server, and only Tuta's own client library can sign in and decrypt it.
 This SDK wraps that library in a typed async API, and ships `tuta-helper`, a
 small JSON-over-stdio program on top of it for applications that would
@@ -48,9 +48,14 @@ and Tuna Mail for Android, and may still change before 1.0.
   attachments; a definite or uncertain outcome read from the wire.
 - Contact passwords for password-protected recipients, read and stored the
   way Tuta's own apps keep them.
+- The address book as vCards: a full listing, then changes from the event
+  log; create, change and delete contacts.
+- Calendars as iCalendar, read-only: the events in a range of time with
+  their series and changed occurrences, then changes.
 - Import of a MIME message into a folder, as the official desktop importer
   does (Legend and Unlimited plans).
-- Push: a stream of folder and mail changes from Tuta's event bus.
+- Push: a stream of folder and mail changes from Tuta's event bus, and of
+  contact and calendar changes when asked for.
 - Android and the JVM: a Kotlin library (`org.tunaos.tuta:tuta-sdk-android`)
   with typed data classes, coroutines and fixed-code exceptions over the
   helper protocol, run in process through uniffi.
@@ -63,7 +68,7 @@ release and commit [tutabridge](https://github.com/spartanz51/tutabridge)
 pins, with tutabridge's patches. This repository adds no cipher, key
 derivation or key exchange of its own: it composes the official client's
 service requests on top of the SDK, wraps symmetric keys only with the SDK's
-own AES functions, and exposes a few SDK internals through nine small
+own AES functions, and exposes a few SDK internals through ten small
 patches:
 
 - `01-recipient-key-data.patch` exposes
@@ -112,6 +117,14 @@ patches:
   `CryptoMapper.encryptValue`, instead of writing a bare `""`. The server
   decrypts a draft's confidential flag and method for external recipients,
   and `SendDraftService` returns 500 when they arrive as `""`. It adds no
+  cryptography.
+- `09-change-contacts.patch` adds `ContactFacade::update_contact`, which
+  changes a contact with a PATCH of the attributes that differ, as the
+  official client's `EntityRestClient.update` does (its
+  `PatchGenerator.computePatches`, ported for values and aggregations), and
+  refuses a contact that is not the contact group's own or was not decrypted
+  completely. `EntityClient::erase_list_elements` deletes elements of a list
+  and `ContactFacade::contact_list_id` names the user's. It adds no
   cryptography.
 - `10-malformed-replies.patch` makes the SDK return an error for a reply that
   does not have the shape it promises (no body, other JSON, a number out of
@@ -205,14 +218,17 @@ The API, all `async` on a tokio runtime:
 | Folders, labels | `create_folder(&Name, Option<&Id>)`, `rename_folder(&FolderEdit)`, `delete_folder(&Id) -> FolderDeletion`, `create_label(&Name, &Color)`, `update_label(&Id, &LabelEdit)`, `delete_label(&Id)` |
 | Sending | `send(SendRequest) -> SendOutcome`, `send_within(SendRequest, Duration)`; `Thread::new(in_reply_to, references, action)` |
 | Drafts | `drafts::save(&Session, &DraftRequest) -> Id`, `drafts::delete(&Session, &Id)` |
-| Contacts | `contacts::passwords(&Session, &[String])`, `contacts::store_passwords(&Session, &Passwords)` |
+| Contacts | `contacts::passwords(&Session, &[String])`, `contacts::store_passwords(&Session, &Passwords)`; `Session::contacts(Option<&ContactCursor>) -> ContactList`, `contact_changes(&LogPosition) -> ContactChanges`, `save_contact(Option<&Id>, &ContactCard) -> ContactRow`, `delete_contacts(&[Id])` (see [Contacts](#contacts)) |
+| Calendars | `Session::calendars`, `events(&CalendarId, EventRange, Option<&EventCursor>) -> CalendarEvents`, `event_changes(&CalendarId, &LogPosition) -> CalendarChanges` (see [Calendars](#calendars)) |
 | Import | `ImportMessage::parse(bytes, unread)`, `Session::import(&Id, ImportMessage) -> Option<Id>` |
-| Push | `Session::watch() -> Watch`, a `futures_core::Stream<Item = Result<WatchEvent>>`; `Watch::close` |
+| Push | `Session::watch() -> Watch`, a `futures_core::Stream<Item = Result<WatchEvent>>`; `Session::watch_all` (contacts and calendars too); `Watch::close` |
 | Diagnostics | `diagnostics::enable(prefix)`, or `TUTA_SDK_DEBUG=1` |
 
 Inputs that can be checked offline are typed and checked when built: `Id`,
 `Page`, `Name`, `Color`, `FolderEdit`, `LabelEdit`, `LabelChanges`,
-`Thread`, `ImportMessage`, `DraftRequest::check`, `Search`, `SearchCursor`.
+`Thread`, `ImportMessage`, `DraftRequest::check`, `Search`, `SearchCursor`,
+`ContactCard`, `ContactCursor`, `CalendarId`, `EventRange`, `EventCursor`,
+`LogPosition`.
 Every failure is an
 `Error`, a `#[non_exhaustive]` enum whose `code()` is the fixed snake_case
 code listed under [Error codes](#error-codes); `Error::from_code` maps a code
@@ -316,7 +332,12 @@ Every request carries `version: 1` and an `op`:
 | `contact_passwords` | `session`, `addresses` (at most 100) | `recipients`: `{address, external, password}` per distinct address, in request order (see [Delivery](#delivery)) |
 | `store_contact_passwords` | `session`, `passwords` (`{address: password}`, at most 100) | Empty object |
 | `import` | `session`, compound `folder`, `mime_base64` (the whole RFC 5322 message, standard base64), optional `unread` (default `false`) | The new mail's `id`, or null when the server had not listed it yet |
-| `watch` | `session` | A stream of event lines until stdin closes |
+| `contacts_sync` | `session`, optional `cursor` or `since` | `contacts`, `next_cursor`, `event_id`, `changes` (see [Contacts](#contacts)) |
+| `contact_save` | `session`, `vcard` (at most 1 MiB), optional compound `id` of the contact to change | `contact`: its row |
+| `contact_delete` | `session`, `ids` (1 to 50 compound ids) | Per-id outcomes |
+| `calendars` | `session` | `calendars` (see [Calendars](#calendars)) |
+| `calendar_events` | `session`, `calendar`, and either `start_ms`, `end_ms` and an optional `cursor`, or `since` | `calendar`, `events`, `next_cursor`, `event_id`, `changes` (see [Calendars](#calendars)) |
+| `watch` | `session`, optional `groupware` (default `false`) | A stream of event lines until stdin closes |
 
 A reply is either `{"version":1,"result":{...}}` or
 `{"version":1,"error":{"code":"..."}}`; a sign-in waiting on its second
@@ -392,9 +413,17 @@ An error carries a fixed code, never SDK or server text:
   `secure_external_sender_unsupported` (password-protected delivery from a
   shared mailbox or an external user, which the official client refuses
   too), `ordinary_delivery_requires_consent`, `send_failed`, `send_uncertain`.
-- Contacts: `contact_save_failed` when `store_contact_passwords` could not
-  write a contact, plus `invalid_batch` and `invalid_recipient` for the
-  address lists.
+- Contacts: `contact_save_failed` when `contact_save` or
+  `store_contact_passwords` could not write a contact, `invalid_contact` (the
+  `vcard` is not one well-formed vCard, has neither a name nor an address, or
+  has the `UID` of another contact), `contact_not_found` (no such contact in
+  the account's own list), `contact_too_large` (over 1 MiB), plus
+  `invalid_batch` and `invalid_recipient` for the address lists.
+- Calendars: `calendar_not_found`, `calendar_unavailable` (the account's keys
+  do not open the calendar), `invalid_range` (negative, empty, reversed or
+  over 400 days). `event_too_large` (over 1 MiB) is only a row's `code`, and
+  `content_invalid` (a stored contact or event that is not well-formed) is a
+  row's `code` or the reason why a contact cannot be changed.
 - `revoke_failed` when the server would not close a session.
 - Folders and labels: `folder_not_found`, `folder_exists` (a sibling has the
   name, ignoring case), `not_custom_folder` (system folders are never
@@ -560,7 +589,121 @@ operation timeout applies. Every line carries `version: 1`:
   after it. While the bus reconnects, the session is checked over REST, so
   an expired session ends the watch instead of retrying forever.
 
-Lines name folders only, never a mail's content.
+With `"groupware": true` there are two more, for `contacts_sync` and
+`calendar_events` with their `since`:
+
+- `{"event":"contacts_changed"}` when the address book changed.
+- `{"event":"calendar_changed","calendar":"<id>"}` when an event of that
+  calendar did.
+
+Lines name folders and calendars only, never a mail's content.
+
+### Contacts
+
+These operations and those for [calendars](#calendars) have the names,
+fields and codes of
+[proton-unofficial-sdk](https://github.com/tuna-os/proton-unofficial-sdk)'s
+helper, so one caller can speak to both. What Tuta has nothing for is `null`
+or empty.
+
+`contacts_sync` without `cursor` and `since` starts a listing of the account's
+address book:
+
+| Key | Value |
+| --- | --- |
+| `contacts` | Contact rows, about 200 per reply; `[]` with `since` |
+| `next_cursor` | Pass as `cursor` for the next part; null at the end |
+| `event_id` | Pass as `since` next time. Taken before anything is listed; null on later parts, where the first part's stays the one to keep |
+| `changes` | Only with `since`, else null: `{refresh, more, deleted, updated}`, ids in `deleted` and contact rows in `updated` |
+| `total`, `all_ids` | Always null: Tuta reports neither. A contact that a complete listing does not bring is gone |
+
+With `since` the reply says what changed, from the log the official client
+reads after it was offline. `more` means that the log goes on (after about 100
+changed contacts): call again from `event_id`. `refresh` means that it cannot
+tell: list again. Tuta keeps the log for 45 days, so that happens to a caller
+that was away for longer. An `event_id` belongs to the operation, and for
+events to the calendar, that gave it.
+
+A contact row:
+
+| Key | Value |
+| --- | --- |
+| `id`, `uid` | The contact's compound id. Tuta stores no vCard UID, so `uid` is the same |
+| `vcard` | One vCard 4.0; null when nothing can be read |
+| `code` | Null, or why (a part of) `vcard` is missing: `decryption_failed`, `content_invalid`, `contact_too_large`. `content_invalid` is also a contact in the list that the account's contact group does not own |
+| `signature` | Always null: Tuta does not sign contacts. `unsigned_fields` is `[]` |
+| `server_name`, `modified_ms` | Always null: Tuta keeps neither |
+
+The vCard has `N`, `FN` (made from the name's parts), `NICKNAME`, `BDAY`,
+`TITLE` (Tuta's role), `ORG` with the department, `EMAIL`, `TEL`, `ADR` (one
+text, where the street goes), `URL`, `IMPP`, `RELATED`, `ANNIVERSARY`,
+`NOTE`, and beyond RFC 6350 `SOCIALPROFILE`, `PRONOUNS`, `X-ABDATE` for other
+dates and `X-PHONETIC-FIRST-NAME`, `-MIDDLE-` and `-LAST-`. An entry with a
+type of the user's own has it as `X-ABLABEL` in its group. The photo and the
+password for encrypted mail are not in it (see `contact_passwords`).
+
+`contact_save` stores a new contact, or changes the one with `id`. To change
+one, send back the `vcard` you were given with the changes in it: a standard
+property (RFC 6350) that is missing is removed. The others stay as they are
+unless the vCard has them, and what a vCard does not say, the photo and the
+password, always stays. Only the attributes that differ are sent, as the
+official client does, and nothing when nothing does. Tuta has a fixed set of
+fields: other properties of the vCard are not stored, and the row in the reply
+shows what was. A contact that cannot be read completely is not changed
+(`decryption_failed`). After `timeout` or `transport_failed` the contact may
+have been saved: changing the same `id` again is safe; before creating again,
+look for it with `contacts_sync`. Of two clients that change one field at once
+the later one wins.
+
+`contact_delete` deletes for good.
+
+### Calendars
+
+Read-only: this SDK does not write events.
+
+`calendars` lists `id`, `name` (empty for a calendar nobody named, for which
+the official client has its own word), `description` (always empty), `color`
+(`#rrggbb`), `kind` (`personal`, or `subscription` for a copy of a calendar
+elsewhere), `owner` (the account's address for its own, else null), `address`
+(the account's), `can_write` (in Tuta's own apps), `is_hidden` (always false:
+the apps keep that per device) and `is_available` (whether the account's keys
+open it). The calendar of birthdays is not in it: the apps make it from the
+contacts.
+
+`calendar_events` has two forms. With `start_ms` and `end_ms` (epoch
+milliseconds, at most 400 days apart) it lists the events that have something
+in that range, about 100 per reply, and goes on with `cursor`. With `since` it
+reports what changed among all the calendar's events, as `contacts_sync` does.
+
+An event row:
+
+| Key | Value |
+| --- | --- |
+| `id`, `uid` | The event's compound id, and the iCalendar `UID`; `uid` is null when the event cannot be read. Tuta gives an event a new id when its start changes: the old one is in `deleted` |
+| `recurrence_ms` | Null, or for a changed occurrence of a series the original start it replaces |
+| `ical` | One `VCALENDAR` with one `VEVENT`; null when it cannot be read |
+| `code` | Null, or why (a part of) it is missing: `decryption_failed`, `content_invalid`, `event_too_large` |
+| `signature` | Always null: Tuta does not sign events. `signed_by` and `unsigned_fields` are `[]` |
+| `color`, `modified_ms` | Always null: Tuta keeps neither |
+
+- **Repeating events.** A series is one row with `RRULE` and `EXDATE`, and
+  each changed occurrence another row with the same `uid`, its
+  `RECURRENCE-ID` and `recurrence_ms`. A range brings the whole series, also
+  occurrences moved out of the range, because without them a caller would
+  still draw the occurrence at its old time. Expand the rule, leave out every
+  occurrence whose original start an `EXDATE` or another row's
+  `RECURRENCE-ID` names, and show those rows where they say. Tuta's `EXDATE`
+  holds the starts of changed occurrences too, so a program that applies
+  `EXDATE` to them as well would lose them. A series that has ended by its
+  `COUNT` may come although nothing of it is in the range, and a later part
+  may bring a row again.
+- **Time zones** are IANA names (`DTSTART;TZID=Europe/Zurich:...`) without a
+  `VTIMEZONE`: resolve them with the system's time zone data. All-day events
+  have dates.
+- **Description.** Tuta stores HTML; `DESCRIPTION` is its text.
+- **Reminders** are the user's own, as `VALARM` with `ACTION:DISPLAY`.
+- `DTSTAMP`, which iCalendar requires, is always 1970-01-01: Tuta keeps no
+  time of change.
 
 ### Serve
 
@@ -829,7 +972,9 @@ tuta.watch(session).collect { event -> /* Ready, MailChanged(folder), ... */ }
 | `createFolder`, `renameFolder`, `deleteFolder`, `createLabel`, `updateLabel`, `deleteLabel` | the same |
 | `send(SendRequest)`, `saveDraft(DraftRequest)`, `deleteDraft` | `send`, `save_draft`, `delete_draft` |
 | `contactPasswords`, `storeContactPasswords`, `import` | the same |
-| `watch(session): Flow<TutaWatchEvent>` | `watch`; cancelling the flow stops it |
+| `contactsSync`, `saveContact`, `deleteContacts` | `contacts_sync`, `contact_save`, `contact_delete` |
+| `calendars`, `calendarEvents`, `calendarChanges` | `calendars`, `calendar_events` |
+| `watch(session, groupware): Flow<TutaWatchEvent>` | `watch`; cancelling the flow stops it |
 | `rawRequest(json): String` | any request object, answered verbatim |
 
 A failure is a `TutaException`, a sealed class by family (`Session`,
@@ -1104,6 +1249,10 @@ run the helper by hand to see it.
 - `watch` reports which folders changed, not what changed in them; the caller
   syncs those folders. Missed batches are replayed only while one `watch`
   runs: a new `watch` starts from the present.
+- Calendar events are read, not written, and invitations are not answered.
+- Contacts are read from the account's own list only; contact lists shared
+  with it are left out. Tuta's fields do not hold everything a vCard can
+  (see [Contacts](#contacts)).
 - Sessions are not refreshed. Each helper operation resumes the stored
   session, and a revoked or expired one means signing in again.
 - On Android the pinned SDK sends its own `log` calls to logcat under the

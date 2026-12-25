@@ -124,6 +124,69 @@ class NativeContractTest {
     }
 
     @Test
+    fun contactAndCalendarRequestsMatchTheNativeParser() {
+        fails<TutaException.InvalidRequest>(TutaErrorCode.INVALID_REQUEST) {
+            client.contactsSync(session, cursor = "a", since = "a/1")
+        }
+        fails<TutaException.InvalidRequest>(TutaErrorCode.INVALID_PAGE) { client.contactsSync(session, cursor = "a/b") }
+        fails<TutaException.InvalidRequest>(TutaErrorCode.INVALID_ID) { client.contactsSync(session, since = "a") }
+        fails<TutaException.Contacts>(TutaErrorCode.INVALID_CONTACT) { client.saveContact(session, "x") }
+        fails<TutaException.InvalidRequest>(TutaErrorCode.INVALID_ID) { client.saveContact(session, "x", id = "nope") }
+        fails<TutaException.InvalidRequest>(TutaErrorCode.INVALID_BATCH) { client.deleteContacts(session, emptyList()) }
+        fails<TutaException.Calendars>(TutaErrorCode.INVALID_RANGE) { client.calendarEvents(session, "a", 1, 1) }
+        fails<TutaException.InvalidRequest>(TutaErrorCode.INVALID_PAGE) {
+            client.calendarEvents(session, "a", 0, 1, cursor = "x")
+        }
+        fails<TutaException.InvalidRequest>(TutaErrorCode.INVALID_ID) { client.calendarChanges(session, "a", "x") }
+        // Well-formed ones get as far as the network.
+        fails<TutaException.Transport>(TutaErrorCode.TRANSPORT_FAILED) { client.contactsSync(session) }
+        fails<TutaException.Transport>(TutaErrorCode.TRANSPORT_FAILED) { client.calendars(session) }
+        fails<TutaException.Transport>(TutaErrorCode.TRANSPORT_FAILED) { client.calendarEvents(session, "a", 0, 1) }
+        fails<TutaException.Transport>(TutaErrorCode.TRANSPORT_FAILED) {
+            client.watch(session, groupware = true).toList()
+        }
+    }
+
+    @Test
+    fun contactAndCalendarResultsDecode() {
+        val contacts = TutaJson.decodeFromString(
+            ContactsPage.serializer(),
+            """
+            {"contacts":[],"total":null,"all_ids":null,"next_cursor":null,"event_id":"b/1",
+             "changes":{"refresh":false,"more":true,"deleted":["l/2"],
+                        "updated":[{"id":"l/1","uid":"l/1","vcard":"BEGIN:VCARD","signature":null,
+                                    "unsigned_fields":[],"code":null,"server_name":null,"modified_ms":null}]}}
+            """,
+        )
+        val changes = contacts.changes!!
+        assertEquals("BEGIN:VCARD", changes.updated.single().vcard)
+        assertEquals("Contact(id=l/1, code=null)", changes.updated.single().toString())
+        assertEquals(listOf("l/2"), changes.deleted)
+        assertTrue(changes.more && !changes.refresh)
+        val events = TutaJson.decodeFromString(
+            CalendarEventsPage.serializer(),
+            """
+            {"calendar":"c","events":[{"id":"l/1","uid":null,"recurrence_ms":null,"ical":null,"signature":null,
+              "signed_by":[],"unsigned_fields":[],"code":"decryption_failed","color":null,"modified_ms":null}],
+             "next_cursor":"s:a","event_id":null,"changes":null}
+            """,
+        )
+        assertEquals("decryption_failed", events.events.single().code)
+        assertEquals("s:a", events.nextCursor)
+        val calendar = TutaJson.decodeFromString(
+            Calendar.serializer(),
+            """
+            {"id":"c","name":"","description":"","color":"#2196f3","kind":"subscription","owner":null,
+             "address":"a@tuta.com","can_write":false,"is_hidden":false,"is_available":true}
+            """,
+        )
+        assertEquals(CalendarKind.SUBSCRIPTION, calendar.kind)
+        val event = { line: String -> TutaWatchEvent.of(Json.parseToJsonElement(line).jsonObject) }
+        assertEquals(TutaWatchEvent.ContactsChanged, event("""{"event":"contacts_changed"}"""))
+        assertEquals(TutaWatchEvent.CalendarChanged("c"), event("""{"event":"calendar_changed","calendar":"c"}"""))
+    }
+
+    @Test
     fun sendAndDraftRequestsMatchTheNativeParser() {
         val reply = SendRequest(
             sender = "a@tuta.com",

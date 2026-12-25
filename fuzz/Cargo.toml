@@ -28,3 +28,17 @@ path = "fuzz_targets/html_text.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "vcard"
+path = "fuzz_targets/vcard.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "calendar_event"
+path = "fuzz_targets/calendar_event.rs"
+test = false
+doc = false
+bench = false

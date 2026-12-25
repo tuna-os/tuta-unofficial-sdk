@@ -126,6 +126,23 @@ codes! {
     // Contacts and sessions.
     /// A contact could not be written.
     ContactSaveFailed => "contact_save_failed",
+    /// The vCard is not one, or not one this contact can take.
+    InvalidContact => "invalid_contact",
+    /// No such contact in the account's own contact list.
+    ContactNotFound => "contact_not_found",
+    /// The contact is over 1 MiB.
+    ContactTooLarge => "contact_too_large",
+    /// The event is over 1 MiB.
+    EventTooLarge => "event_too_large",
+    /// A stored contact or event is not well-formed.
+    ContentInvalid => "content_invalid",
+    // Calendars.
+    /// No such calendar in the account.
+    CalendarNotFound => "calendar_not_found",
+    /// The calendar cannot be read now.
+    CalendarUnavailable => "calendar_unavailable",
+    /// A time range is empty, reversed or too long.
+    InvalidRange => "invalid_range",
     /// The server would not close the session.
     RevokeFailed => "revoke_failed",
     // Folders and labels.
