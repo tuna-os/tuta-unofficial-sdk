@@ -27,8 +27,18 @@ git -C "$here" rev-parse --verify --quiet "refs/tags/$tag" >/dev/null || {
 git -C "$here" worktree add --quiet --detach "$work" "$tag"
 cd "$work"
 # Borrow the objects of this checkout's submodules instead of cloning them.
-git submodule update --quiet --init --reference "$here/upstream" upstream
-git -C upstream submodule update --quiet --init --reference "$here/upstream/tuta-repo" tuta-repo
+# Git refuses to borrow from a shallow clone (CI's checkout): then fetch just
+# the pinned commits.
+submodule() {
+    # $1: the work tree with the submodule, $2: its path, $3: the local copy
+    if [ "$(git -C "$3" rev-parse --is-shallow-repository)" = true ]; then
+        git -C "$1" submodule update --quiet --init --depth 1 "$2"
+    else
+        git -C "$1" submodule update --quiet --init --reference "$3" "$2"
+    fi
+}
+submodule . upstream "$here/upstream"
+submodule upstream tuta-repo "$here/upstream/tuta-repo"
 sh prepare.sh
 
 git rm --quiet --cached upstream

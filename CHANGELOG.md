@@ -26,6 +26,10 @@ All notable changes to this project are listed here. The format follows
   `contact_too_large`, `event_too_large`, `content_invalid`,
   `calendar_not_found`, `calendar_unavailable` and `invalid_range`.
 - Fuzz targets `vcard` and `calendar_event`.
+- README notes on building `tuta-helper` offline from a vendored tag, with
+  the build requirements and the licences of the bundled code; CI proves the
+  build (#141).
+- `scripts/vendor.sh` also works from a shallow checkout.
 
 ### Fixed
 

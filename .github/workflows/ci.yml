@@ -174,6 +174,33 @@ jobs:
           cargo +nightly fuzz run vcard -- -max_total_time=20
           cargo +nightly fuzz run calendar_event -- -max_total_time=20
 
+  vendored:
+    name: tuta-helper builds offline from vendored source
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+
+      # No cache: the build must work from what Cargo.lock lists alone.
+      - name: Vendor this commit and build tuta-helper offline
+        env:
+          # vendor.sh commits and tags in this throwaway checkout.
+          GIT_AUTHOR_NAME: ci
+          GIT_AUTHOR_EMAIL: ci@example.invalid
+          GIT_COMMITTER_NAME: ci
+          GIT_COMMITTER_EMAIL: ci@example.invalid
+        run: |
+          git config --global --add safe.directory '*'
+          scripts/check-vendored.sh
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
