@@ -182,3 +182,13 @@ fn a_serve_line_needs_its_newline() {
         error_line("invalid_request")
     );
 }
+
+/// A serve line is as strict as any request: an extra field is refused, and
+/// the run does not start serving.
+#[test]
+fn a_serve_line_with_an_unknown_field_is_invalid() {
+    assert_eq!(
+        run(b"{\"version\":1,\"op\":\"serve\",\"extra\":1}\n"),
+        error_line("invalid_request")
+    );
+}

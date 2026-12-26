@@ -26,6 +26,7 @@ use tuta_unofficial_sdk::Client;
 
 /// Just enough of a request to tell a serve request from the rest.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Peek {
     version: Option<Value>,
     op: Option<String>,
