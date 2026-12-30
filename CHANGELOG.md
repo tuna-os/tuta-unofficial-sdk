@@ -33,6 +33,8 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- A calendar event whose local time is past the year 9999 no longer panics
+  the calendar read; it is reported as `content_invalid` (#147).
 - A malformed reply from the server ends the operation with its error code.
   Many made the SDK panic, which ended the helper without a reply, or raised
   the panic in an app that uses the Android or JVM library.

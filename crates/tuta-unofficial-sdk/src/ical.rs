@@ -9,7 +9,7 @@ use crate::{
     Error,
 };
 use time::OffsetDateTime;
-use time_tz::{timezones, OffsetDateTimeExt, Tz};
+use time_tz::{timezones, Offset, TimeZone, Tz};
 use tutasdk::entities::generated::tutanota::{
     CalendarEvent, CalendarRepeatRule, EncryptedMailAddress,
 };
@@ -111,7 +111,13 @@ impl<'a> Form<'a> {
     fn value(self, ms: i64) -> Option<String> {
         match self {
             Form::Date => date(ms),
-            Form::Zone(_, zone) => Some(clock(utc(ms)?.to_timezone(zone))),
+            // Not `to_timezone`: it panics when the local time is past the
+            // last year.
+            Form::Zone(_, zone) => {
+                let time = utc(ms)?;
+                let offset = zone.get_offset_utc(&time).to_utc();
+                time.checked_to_offset(offset).map(clock)
+            }
             Form::Utc => utc_clock(ms),
         }
     }
@@ -663,6 +669,29 @@ mod tests {
             ..timed()
         };
         assert!(from_event(&far, "u", false, &[]).is_none());
+    }
+
+    #[test]
+    fn a_local_time_past_the_last_year_is_not_written() {
+        // 9999-12-31T23:59:59Z, which in Zurich is in year 10000.
+        const LAST: u64 = 253_402_300_799_000;
+        let event = CalendarEvent {
+            startTime: DateTime::from_millis(LAST),
+            endTime: DateTime::from_millis(LAST),
+            startTimeZone: Some("Europe/Zurich".into()),
+            ..empty_event()
+        };
+        assert!(from_event(&event, "u", false, &[]).is_none());
+        let series = CalendarEvent {
+            repeatRule: Some(CalendarRepeatRule {
+                excludedDates: excluded(&[LAST]),
+                ..rule(1, "Europe/Zurich")
+            }),
+            ..timed()
+        };
+        let (lines, code) = lines(&series);
+        assert_eq!(code, Some(Error::ContentInvalid));
+        assert!(!lines.iter().any(|line| line.starts_with("EXDATE")));
     }
 
     #[test]
