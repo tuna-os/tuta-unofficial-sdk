@@ -273,7 +273,8 @@ fn iso_date(value: &str) -> Option<String> {
     if digits.len() != 4 {
         return None;
     }
-    let (month, day) = (number(&digits[..2])?, number(&digits[2..])?);
+    let (month, day) = digits.split_at_checked(2)?;
+    let (month, day) = (number(month)?, number(day)?);
     let longest = match month {
         2 => 29,
         4 | 6 | 9 | 11 => 30,
@@ -1071,9 +1072,19 @@ mod tests {
             ("1906", None),
             ("circa 1800", None),
             ("é1061209", None),
+            ("19901é1", None),
+            ("1990-1é1", None),
+            ("--1é1", None),
         ] {
             assert_eq!(iso_date(sent).as_deref(), stored, "{sent}");
         }
+    }
+
+    #[test]
+    fn a_stored_birthday_that_is_no_date_is_left_out() {
+        let mut contact = empty_contact();
+        contact.birthdayIso = Some("1990-1é1".into());
+        assert!(!from_contact(&contact, "l/e").contains("BDAY"));
     }
 
     #[test]
@@ -1098,6 +1109,7 @@ mod tests {
             "BEGIN:VCARD\nVERSION:4.0\nFN:a\n",
             "BEGIN:VCARD\nVERSION:2.1\nFN:a\nEND:VCARD\n",
             "BEGIN:VCARD\nVERSION:4.0\nBDAY:soon\nEND:VCARD\n",
+            "BEGIN:VCARD\nVERSION:4.0\nBDAY:19901é1\nEND:VCARD\n",
             "BEGIN:VCARD\nVERSION:4.0\nEMAIL:a b@example.org\nEND:VCARD\n",
             "BEGIN:VCARD\nVERSION:4.0\nUID:other\nEND:VCARD\n",
             "BEGIN:VCARD\nVERSION:4.0\ngarbage\nEND:VCARD\n",

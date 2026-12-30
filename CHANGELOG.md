@@ -39,6 +39,12 @@ All notable changes to this project are listed here. The format follows
 - A `serve` line with an unknown field is refused as `invalid_request`, like
   any other request; the helper used to start serving (#144).
 
+### Security
+
+- A birthday or other date with a non-ASCII character in its month or day no
+  longer panics. A vCard with such a date is refused as `invalid_contact`,
+  and a contact that already stores one is listed without it (#146).
+
 ## [0.4.0] - 2026-12-22
 
 ### Added
