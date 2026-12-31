@@ -30,6 +30,56 @@ fn header_safe(text: &str) -> String {
         .collect()
 }
 
+/// The line length folding aims for, and the one RFC 5322 forbids passing.
+const LINE_AIM: usize = 78;
+const LINE_LIMIT: usize = 998;
+
+/// The header line `name: items`, the items separated by spaces, folded
+/// before whitespace. An item that fits a line is kept on one; a word is
+/// never split, so one too long for [`LINE_AIM`] makes a longer line.
+fn folded_header(name: &str, items: &[String]) -> String {
+    let mut out = format!("{name}:");
+    let mut column = out.len();
+    let mut first_line = true;
+    for (index, item) in items.iter().enumerate() {
+        // Encoded words come already folded: those breaks stay.
+        for (number, piece) in format!(" {item}").split("\r\n").enumerate() {
+            let moves_down =
+                index > 0 && column + piece.len() > LINE_AIM && piece.len() <= LINE_AIM;
+            if number > 0 || moves_down {
+                out.push_str("\r\n");
+                column = 0;
+                first_line = false;
+            }
+            let mut rest = piece;
+            while !rest.is_empty() {
+                // Some whitespace and the word after it.
+                let word = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+                let end = rest[word..]
+                    .find([' ', '\t'])
+                    .map_or(rest.len(), |at| word + at);
+                let (segment, tail) = rest.split_at(end);
+                // The first word stays beside the name unless it cannot.
+                let limit = if first_line && column == name.len() + 1 {
+                    LINE_LIMIT
+                } else {
+                    LINE_AIM
+                };
+                if column > 0 && word < segment.len() && column + segment.len() > limit {
+                    out.push_str("\r\n");
+                    column = 0;
+                    first_line = false;
+                }
+                out.push_str(segment);
+                column += segment.len();
+                rest = tail;
+            }
+        }
+    }
+    out.push_str("\r\n");
+    out
+}
+
 /// RFC 2047 encoded words for non-ASCII text, folded so no line runs long.
 fn encode_words(text: &str) -> String {
     let text = header_safe(text);
@@ -245,25 +295,24 @@ impl Message {
     pub fn to_mime(&self) -> Vec<u8> {
         let header = &self.header;
         let mut head = String::new();
-        let mut put = |name: &str, value: &str| {
-            head.push_str(name);
-            head.push_str(": ");
-            head.push_str(value);
-            head.push_str("\r\n");
-        };
+        let mut put = |name: &str, items: &[String]| head.push_str(&folded_header(name, items));
         if !header.subject.is_empty() {
-            put("Subject", &encode_words(&header.subject));
+            put("Subject", &[encode_words(&header.subject)]);
         }
-        put("From", &format_address(&header.sender));
-        put("Date", &rfc2822_date(header.date_ms));
+        put("From", &[format_address(&header.sender)]);
+        put("Date", &[rfc2822_date(header.date_ms)]);
         for (name, addresses) in [
             ("To", &self.to),
             ("Cc", &self.cc),
             ("Reply-To", &self.reply_to),
         ] {
             if !addresses.is_empty() {
-                let formatted: Vec<String> = addresses.iter().map(format_address).collect();
-                put(name, &formatted.join(", "));
+                let mut formatted: Vec<String> = addresses.iter().map(format_address).collect();
+                let last = formatted.len() - 1;
+                for address in &mut formatted[..last] {
+                    address.push(',');
+                }
+                put(name, &formatted);
             }
         }
         for name in [
@@ -274,10 +323,18 @@ impl Message {
             "List-Unsubscribe-Post",
         ] {
             if let Some(value) = header_value(&self.headers, name).filter(|v| !v.is_empty()) {
-                put(name, &header_safe(&value));
+                let mut value = header_safe(&value);
+                // Message-IDs written with nothing between them get the
+                // space a long line is folded at.
+                if matches!(name, "In-Reply-To" | "References")
+                    && name.len() + 2 + value.len() > LINE_AIM
+                {
+                    value = value.replace("><", "> <");
+                }
+                put(name, &[value]);
             } else if name == "Message-ID" {
                 if let Some(id) = kept_message_id(header.message_id.as_deref()) {
-                    put(name, &format!("<{id}>"));
+                    put(name, &[format!("<{id}>")]);
                 }
             }
         }
@@ -495,6 +552,86 @@ mod tests {
         assert!(!text.contains("multipart/related"));
         assert!(!text.contains("Content-ID"));
         assert!(text.contains("Content-Disposition: attachment;"));
+    }
+
+    /// The header lines of `raw`, none past `limit` or only whitespace.
+    fn assert_folded(raw: &[u8], limit: usize) {
+        let text = std::str::from_utf8(raw).unwrap();
+        let head = text.split("\r\n\r\n").next().unwrap();
+        for line in head.split("\r\n") {
+            assert!(line.len() <= limit, "{} characters: {line}", line.len());
+            assert!(!line.trim().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_long_recipient_list_is_folded_between_addresses() {
+        let mut msg = message("", None, Vec::new());
+        msg.to = (0..60)
+            .map(|i| address(&format!("Person {i}"), &format!("person{i}@example.org")))
+            .collect();
+        let raw = msg.to_mime();
+        assert_folded(&raw, 78);
+        let text = String::from_utf8(raw.clone()).unwrap();
+        for i in 0..60 {
+            assert!(text.contains(&format!("Person {i} <person{i}@example.org>")));
+        }
+        let parsed = MessageParser::default().parse(&raw).unwrap();
+        let read: Vec<_> = parsed
+            .to()
+            .unwrap()
+            .iter()
+            .map(|a| {
+                (
+                    a.name().unwrap().to_string(),
+                    a.address().unwrap().to_string(),
+                )
+            })
+            .collect();
+        let sent: Vec<_> = msg
+            .to
+            .iter()
+            .map(|a| (a.name.clone(), a.address.clone()))
+            .collect();
+        assert_eq!(read, sent);
+    }
+
+    #[test]
+    fn a_long_references_header_is_folded_between_ids() {
+        let ids: Vec<String> = (0..40)
+            .map(|i| format!("message-{i:02}-of-the-thread@example.org"))
+            .collect();
+        let block: String = ids.iter().map(|id| format!("\r\n <{id}>")).collect();
+        // Adjacent ids, with no space between them, are separated too.
+        for block in [block.clone(), block.replace("\r\n ", "")] {
+            let headers = format!("References: {block}\r\n");
+            let raw = message(&headers, None, Vec::new()).to_mime();
+            assert_folded(&raw, 78);
+            let parsed = MessageParser::default().parse(&raw).unwrap();
+            assert_eq!(parsed.references().as_text_list().unwrap(), ids);
+        }
+    }
+
+    #[test]
+    fn long_ascii_values_are_folded_at_spaces_only() {
+        let mut msg = message("", None, Vec::new());
+        msg.header.subject = "word   and\tanother ".repeat(100);
+        msg.header.sender = address(&"Long, Name ".repeat(100), "ada@tuta.com");
+        let raw = msg.to_mime();
+        assert_folded(&raw, 78);
+        let parsed = MessageParser::default().parse(&raw).unwrap();
+        let text = String::from_utf8(raw.clone()).unwrap();
+        let unfolded = text.replace("\r\n ", " ").replace("\r\n\t", "\t");
+        assert!(unfolded.contains(&format!("Subject: {}\r\n", msg.header.subject)));
+        let from = parsed.from().unwrap().first().unwrap();
+        assert_eq!(from.address(), Some("ada@tuta.com"));
+
+        // A token too long for any line stays whole.
+        let token = "x".repeat(990);
+        msg.header.subject = token.clone();
+        let raw = msg.to_mime();
+        assert_folded(&raw, 998);
+        assert!(String::from_utf8(raw).unwrap().contains(&token));
     }
 
     #[test]
