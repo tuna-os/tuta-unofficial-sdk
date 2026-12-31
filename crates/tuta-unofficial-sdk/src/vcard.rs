@@ -306,18 +306,19 @@ fn full_name(contact: &Contact) -> String {
         contact.middleName.as_deref(),
         Some(contact.lastName.as_str()),
     ];
-    let mut name = words
+    let name = words
         .into_iter()
         .flatten()
         .map(str::trim)
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    if let Some(suffix) = text(&contact.nameSuffix) {
-        name = format!("{name}, {suffix}");
-    }
+    let suffix = text(&contact.nameSuffix);
     if !name.is_empty() {
-        return name;
+        return match suffix {
+            Some(suffix) => format!("{name}, {suffix}"),
+            None => name,
+        };
     }
     [
         text(&contact.nickname).map(str::to_string),
@@ -326,6 +327,7 @@ fn full_name(contact: &Contact) -> String {
             .mailAddresses
             .first()
             .map(|mail| mail.address.clone()),
+        suffix.map(str::to_string),
     ]
     .into_iter()
     .flatten()
@@ -1098,6 +1100,23 @@ mod tests {
         let shown = escape(&full_name(&stored));
         apply(&mut stored, &card(&shown), None).unwrap();
         assert_eq!(stored.lastName, "Example; Jr");
+    }
+
+    #[test]
+    fn a_suffix_alone_does_not_hide_the_fallback_names() {
+        let mut contact = empty_contact();
+        contact.nameSuffix = Some("Jr.".into());
+        assert_eq!(full_name(&contact), "Jr.");
+        contact.nickname = Some("Amazing".into());
+        assert_eq!(full_name(&contact), "Amazing");
+        // Sent back as a full name only, it leaves the stored name alone.
+        let card = "BEGIN:VCARD\nVERSION:4.0\nFN:Amazing\nEND:VCARD\n";
+        apply(&mut contact, card, None).unwrap();
+        assert_eq!(contact.firstName, "");
+        assert_eq!(contact.lastName, "");
+        assert_eq!(contact.nameSuffix.as_deref(), Some("Jr."));
+        contact.firstName = "First".into();
+        assert_eq!(full_name(&contact), "First, Jr.");
     }
 
     #[test]
