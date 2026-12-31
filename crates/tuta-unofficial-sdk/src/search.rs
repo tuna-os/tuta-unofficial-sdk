@@ -291,8 +291,28 @@ fn address_text(address: &MailAddress) -> String {
     fold(&format!("{} {}", address.name, address.address))
 }
 
+/// Whether `tag`, which starts with `<`, opens or closes an element that does
+/// not separate words. Reads no further than the longest of the names.
+fn is_inline(tag: &str) -> bool {
+    const INLINE: [&str; 15] = [
+        "a", "abbr", "b", "code", "em", "font", "i", "mark", "s", "small", "span", "strong", "sub",
+        "sup", "u",
+    ];
+    let after = &tag.as_bytes()[1..];
+    let after = after.strip_prefix(b"/").unwrap_or(after);
+    INLINE.iter().any(|name| {
+        after
+            .get(..name.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(name.as_bytes()))
+            && after
+                .get(name.len())
+                .is_some_and(|&end| end == b'>' || end == b'/' || end.is_ascii_whitespace())
+    })
+}
+
 /// The text of an HTML body, roughly: tags and the content of `style` and
-/// `script` dropped, the common entities decoded, whitespace collapsed.
+/// `script` dropped, the common entities decoded, whitespace collapsed. A tag
+/// separates words unless it is of an inline element such as `b` or `span`.
 ///
 /// The body comes from the sender of a mail, so the time must grow with its
 /// size and no faster: nothing here copies or reads again the rest of the
@@ -306,8 +326,10 @@ pub(crate) fn html_text(html: &str) -> String {
     let mut rest = html;
     while let Some(open) = rest.find('<') {
         text.push_str(&rest[..open]);
-        text.push(' ');
         let tag = &rest[open..];
+        if !is_inline(tag) {
+            text.push(' ');
+        }
         let lower: String = tag.chars().take(8).collect::<String>().to_ascii_lowercase();
         let skip_to = SKIPPED
             .iter()
@@ -1262,5 +1284,25 @@ mod tests {
         assert_eq!(html_text("a<script\n>b</script>c"), "a c");
         assert_eq!(html_text("  a \n\t b  "), "a b");
         assert_eq!(html_text(""), "");
+    }
+
+    #[test]
+    fn html_text_puts_no_space_at_an_inline_tag() {
+        assert_eq!(html_text("wor<b>ld</b>"), "world");
+        assert_eq!(html_text("<b>Hello</b>, world"), "Hello, world");
+        assert_eq!(html_text("<p>a</p><p>b</p>"), "a b");
+        for name in [
+            "a", "abbr", "b", "code", "em", "font", "i", "mark", "s", "small", "span", "strong",
+            "sub", "sup", "u",
+        ] {
+            let upper = name.to_ascii_uppercase();
+            let html = format!("x<{name} c=\"d\">y</{upper}>z<{upper}\n>w</{name} >v<{name}/>u");
+            assert_eq!(html_text(&html), "xyzwvu", "{name}");
+        }
+        for name in ["br", "div", "td", "bdi", "blink", "strongest", "b-x", "ém"] {
+            let html = format!("x<{name}>y</{name}>z");
+            assert_eq!(html_text(&html), "x y z", "{name}");
+        }
+        assert_eq!(html_text("x<//b>y</ b>z"), "x y z");
     }
 }

@@ -58,11 +58,11 @@ exclude_re = [
     'diag\.rs:\d+:\d+: .*(replace|in) \S*\bfail( |$)',
     # Stderr only: the line is printed, never returned.
     'diag\.rs:\d+:\d+: .*(replace|in) \S*\bnote( |$)',
-    # `from = at + 1` on line 364 is the loop increment; `* 1` and `/ 1`
+    # `from = at + 1` on line 386 is the loop increment; `* 1` and `/ 1`
     # never advance.
-    'search\.rs:364:\d+: replace \+ with [-*/] in find_ignore_ascii_case',
+    'search\.rs:386:\d+: replace \+ with [-*/] in find_ignore_ascii_case',
     # `from = at + 1` then goes back to an earlier `<`: loops forever.
-    'search\.rs:359:\d+: replace \+ with \* in find_ignore_ascii_case',
+    'search\.rs:381:\d+: replace \+ with \* in find_ignore_ascii_case',
     # Compiled only with `--cfg fuzzing`, never in a test build.
     'search\.rs:\d+:\d+: replace fuzz_html_text ',
     # `i` stops advancing in each of these, so `redact` loops forever.
