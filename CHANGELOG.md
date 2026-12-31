@@ -35,7 +35,9 @@ All notable changes to this project are listed here. The format follows
 
 - `get_mime` / `Message::to_mime` folds long header lines, so a mail with many
   recipients, a long thread or a long subject no longer passes RFC 5322's
-  998-character limit (#150).
+  998-character limit (#150). A display name too long for one line, and a
+  subject that cannot be folded without changing it, are sent as RFC 2047
+  encoded words.
 - A contact whose name is only a suffix no longer gets a vCard `FN` such as
   `, Jr.`: its nickname, company or first mail address is used, else the
   suffix alone (#152).
