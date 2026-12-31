@@ -1221,8 +1221,11 @@ no `v*` tag. The check knows a security fix by any one of these:
 - its title starts with `fix(security)`, or starts with `fix` and names an
   advisory (`RUSTSEC-…`, `GHSA-…`, `CVE-…`);
 - its commit message has the line `Security-Fix: yes`;
-- its pull request has the `security` label. The label also works when you
-  add it after the merge.
+- its pull request has the `security` label, or closed an issue that has
+  it. The label also works when you add it after the merge.
+
+The check has a path filter: a commit counts only when it changes a file
+outside `.github/`, `docs/`, `fuzz/` and `*.md`, however it is marked.
 
 Mark each security fix in one of these ways, or the check does not see it. A
 red run lists every such commit, so it says which fixes the next release must
