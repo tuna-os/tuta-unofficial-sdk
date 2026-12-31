@@ -33,6 +33,11 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- `get_mime` / `Message::to_mime` folds long header lines, so a mail with many
+  recipients, a long thread or a long subject no longer passes RFC 5322's
+  998-character limit (#150). A display name too long for one line, and a
+  subject that cannot be folded without changing it, are sent as RFC 2047
+  encoded words.
 - An inline tag such as `<b>`, `<span>` or `<a>` no longer puts a space into
   the text of an HTML body: a keyword search matches a word that is partly
   formatted, and an event's `DESCRIPTION` keeps its spacing (#151).
