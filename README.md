@@ -222,6 +222,7 @@ The API, all `async` on a tokio runtime:
 | Calendars | `Session::calendars`, `events(&CalendarId, EventRange, Option<&EventCursor>) -> CalendarEvents`, `event_changes(&CalendarId, &LogPosition) -> CalendarChanges` (see [Calendars](#calendars)) |
 | Import | `ImportMessage::parse(bytes, unread)`, `Session::import(&Id, ImportMessage) -> Option<Id>` |
 | Push | `Session::watch() -> Watch`, a `futures_core::Stream<Item = Result<WatchEvent>>`; `Session::watch_all` (contacts and calendars too); `Watch::close` |
+| Tuta SDK | `Session::sdk() -> &Arc<LoggedInSdk>`, for requests this library does not compose, with the crates it is built on as `tutasdk` and `tutabridge_tuta` |
 | Diagnostics | `diagnostics::enable(prefix)`, or `TUTA_SDK_DEBUG=1` |
 
 Inputs that can be checked offline are typed and checked when built: `Id`,

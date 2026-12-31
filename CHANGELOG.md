@@ -22,6 +22,9 @@ All notable changes to this project are listed here. The format follows
 - The Android library has all of these: `contactsSync`, `saveContact`,
   `deleteContacts`, `calendars`, `calendarEvents`, `calendarChanges` and
   `watch(session, groupware = true)`.
+- `Session::sdk` gives the signed-in Tuta SDK underneath, for requests the
+  library does not compose; the crates it comes from are re-exported as
+  `tutasdk` and `tutabridge_tuta`.
 - The error codes `invalid_contact`, `contact_not_found`,
   `contact_too_large`, `event_too_large`, `content_invalid`,
   `calendar_not_found`, `calendar_unavailable` and `invalid_range`.
