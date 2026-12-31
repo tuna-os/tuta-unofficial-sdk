@@ -636,6 +636,11 @@ mod tests {
     }
 
     #[test]
+    fn inline_formatting_adds_no_space_to_the_description() {
+        assert_eq!(description("<b>Hello</b>, world"), "Hello, world");
+    }
+
+    #[test]
     fn what_cannot_be_written_is_said() {
         let odd = |change: &dyn Fn(&mut CalendarEvent)| {
             let mut event = CalendarEvent {
