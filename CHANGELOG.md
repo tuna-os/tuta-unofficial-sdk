@@ -36,6 +36,9 @@ All notable changes to this project are listed here. The format follows
 - An inline tag such as `<b>`, `<span>` or `<a>` no longer puts a space into
   the text of an HTML body: a keyword search matches a word that is partly
   formatted, and an event's `DESCRIPTION` keeps its spacing (#151).
+- A contact whose name is only a suffix no longer gets a vCard `FN` such as
+  `, Jr.`: its nickname, company or first mail address is used, else the
+  suffix alone (#152).
 - A calendar event whose local time is past the year 9999 no longer panics
   the calendar read; it is reported as `content_invalid` (#147).
 - A malformed reply from the server ends the operation with its error code.
