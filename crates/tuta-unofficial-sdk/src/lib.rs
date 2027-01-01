@@ -58,6 +58,7 @@
 //! - Importing: [`Session::import`] with an [`ImportMessage`].
 //! - Push: [`Session::watch`], a [`futures_core::Stream`] of
 //!   [`WatchEvent`]s.
+//! - Anything else: [`Session::sdk`], the Tuta SDK underneath.
 //!
 //! Every failure is an [`Error`] with a fixed code ([`Error::code`]); the
 //! `tuta-helper` binary in this repository reports the same codes over its
@@ -122,6 +123,10 @@ pub use mailbox_ops::{
 pub use send::{OutgoingAttachment, Recipient, SendOutcome, SendRequest, MAX_BODY_BYTES};
 pub use thread::{Action, Thread};
 pub use watch::{Watch, WatchEvent};
+
+/// The Tuta SDK and tutabridge's extensions to it, at the versions this crate
+/// is built on, for callers of [`Session::sdk`].
+pub use {tutabridge_tuta, tutasdk};
 
 /// Entry points for the fuzz targets in `fuzz/` (built with `--cfg fuzzing`).
 #[cfg(fuzzing)]
