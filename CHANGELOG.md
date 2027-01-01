@@ -58,6 +58,12 @@ All notable changes to this project are listed here. The format follows
   longer panics. A vCard with such a date is refused as `invalid_contact`,
   and a contact that already stores one is listed without it (#146).
 
+### Fixed
+
+- Drafts carry names and body as the official client writes them, now that
+  default values are encrypted: an empty name stays empty instead of becoming
+  the address, and the body travels only compressed.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added
