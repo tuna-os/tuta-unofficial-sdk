@@ -22,6 +22,7 @@ All notable changes to this project are listed here. The format follows
 - The Android library has all of these: `contactsSync`, `saveContact`,
   `deleteContacts`, `calendars`, `calendarEvents`, `calendarChanges` and
   `watch(session, groupware = true)`.
+- Android `watch` exposes unread-count updates as `TutaWatchEvent.UnreadCounts`.
 - The error codes `invalid_contact`, `contact_not_found`,
   `contact_too_large`, `event_too_large`, `content_invalid`,
   `calendar_not_found`, `calendar_unavailable` and `invalid_range`.

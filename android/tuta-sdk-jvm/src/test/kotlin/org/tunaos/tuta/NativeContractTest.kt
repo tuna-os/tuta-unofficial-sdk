@@ -187,6 +187,17 @@ class NativeContractTest {
     }
 
     @Test
+    fun unreadCountsWatchEventDecodesValidEntries() {
+        val event = TutaWatchEvent.of(
+            Json.parseToJsonElement(
+                """{"event":"unread_counts","unread":{"f/1":12,"l/2":"3","f/3":"invalid","f/4":true}}""",
+            ).jsonObject,
+        )
+
+        assertEquals(TutaWatchEvent.UnreadCounts(mapOf("f/1" to 12L, "l/2" to 3L)), event)
+    }
+
+    @Test
     fun sendAndDraftRequestsMatchTheNativeParser() {
         val reply = SendRequest(
             sender = "a@tuta.com",
