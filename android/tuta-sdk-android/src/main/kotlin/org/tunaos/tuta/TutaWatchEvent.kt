@@ -26,6 +26,9 @@ sealed interface TutaWatchEvent {
     /** Events of [calendar] changed; only from a watch with `groupware`. */
     data class CalendarChanged(val calendar: String) : TutaWatchEvent
 
+    /** Unread mails per folder or label whose count changed. */
+    data class UnreadCounts(val unread: Map<String, Long>) : TutaWatchEvent
+
     companion object {
         /** The event a watch line names, or null for one this build does not know. */
         internal fun of(line: JsonObject): TutaWatchEvent? = when ((line["event"] as? JsonPrimitive)?.content) {
@@ -35,6 +38,14 @@ sealed interface TutaWatchEvent {
             "mail_changed" -> MailChanged((line["folder"] as? JsonPrimitive)?.content?.ifEmpty { null })
             "contacts_changed" -> ContactsChanged
             "calendar_changed" -> CalendarChanged((line["calendar"] as? JsonPrimitive)?.content.orEmpty())
+            "unread_counts" -> UnreadCounts(
+                (line["unread"] as? JsonObject)
+                    ?.mapNotNull { (id, value) ->
+                        (value as? JsonPrimitive)?.content?.toLongOrNull()?.let { id to it }
+                    }
+                    ?.toMap()
+                    .orEmpty(),
+            )
             else -> null
         }
     }

@@ -604,6 +604,9 @@ anything more. Without the newline the request is `invalid_request`. No
 operation timeout applies. Every line carries `version: 1`:
 
 - `{"event":"ready"}` once the bus first connects.
+- `{"event":"unread_counts","unread":{"<folder-or-label-id>":<count>,...}}`
+  when the unread mail count of a folder or label changes; malformed entries
+  are omitted.
 - `{"event":"mail_changed","folder":"<id>"}` when mail in that folder arrived,
   left or changed (read state, labels). `folder` is `""` when the folder
   could not be told; resync everything then.
